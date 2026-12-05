@@ -15,6 +15,8 @@
     "vite": "^8.3.6"
   },
   "dependencies": {
+    "@bunkbuddy/shared": "workspace:*",
+    "@supabase/supabase-js": "^2.120.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   }
