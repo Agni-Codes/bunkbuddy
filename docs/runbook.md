@@ -15,36 +15,65 @@ pnpm exec playwright install chromium
 pnpm test:e2e
 ```
 
-Run `pnpm dev` for the Vite preview. The existing root HTML and assets remain available to GitHub Pages.
+Run `pnpm dev` for the Vite preview.
 
-## GitHub and preview setup
+## Deployment configuration
 
-1. Enable squash merges and protect `main`. Require PRs, resolved conversations, linear history, and the `verify`, `e2e`, `lighthouse`, and `secrets-scan` checks. Block force pushes and deletions.
-2. Enable secret scanning and push protection. For an organization-owned repo, configure the Gitleaks Action license if required.
-3. Import the repo into Vercel using the repository root, Node 24, and `main` as the production branch. Use the checked-in build settings and enable Git integration for per-PR previews. Confirm the preview link appears on the M0 PR and serves the v2 placeholder.
-4. Keep gateway secrets out of Vercel's web environment. M0 uses no credentials or backend services.
-
-TODO(owner) Confirm the Vercel project and whether the existing GitHub Pages site should be kept or retired. The Supabase and gateway projects, domain, university regulations, and portal details are later inputs.
+- Production is [bunkbuddy-six.vercel.app](https://bunkbuddy-six.vercel.app).
+- The Vercel project is [bunkbuddy](https://vercel.com/agnis-projects-f09f3745/bunkbuddy), connected to `Agni-Codes/bunkbuddy` with `main` as the production branch.
+- Keep the repository root as the Vercel project root. The existing `vercel.json` pins pnpm 11.25.0, builds the workspace, and serves `apps/web/dist`.
+- PR branches receive Vercel previews. Merge only after `verify`, `e2e`, `lighthouse`, and `secrets-scan` pass. Use squash merges and preserve main's branch protections.
+- Vercel serves the v2 React frontend. Legacy v1 assets remain in the repository. GitHub still records Pages deployments as of this drill. Retiring that legacy deployment is a separate owner decision.
+- The owner has created the Supabase project. M2 wires authentication and the data layer. Keep the service-role key and portal settings exclusively in the separate gateway environment. The public web environment uses only `VITE_*` values.
 
 ## Rollback ladder
 
 | Failure                                          | Recovery                                                                                                                                                                   |
 | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bad deploy                                       | Promote or redeploy the previous known-good deployment from the host dashboard. Then fix forward in Git.                                                                   |
+| Bad frontend deployment                          | Use Vercel Instant Rollback to select the previous verified production deployment, then reconcile main through a revert PR.                                                |
+| Bad gateway deployment (M7 onward)               | Redeploy the previous container image, then reconcile Git.                                                                                                                 |
 | Bad change on main                               | Branch from main, run `git revert <squash-commit>`, and open a PR. Merge after CI passes.                                                                                  |
 | Return to a release                              | Redeploy the known-good tag and open a PR to reconcile main.                                                                                                               |
 | Bad migration (M2 onward)                        | Run the migration's documented rollback or restore the backup. Correct applied migrations with a new migration. Use expand-then-contract to keep the prior app compatible. |
 | Bad portal data (M7 onward)                      | Run the owner-only snapshot restore script with the verified user and snapshot IDs.                                                                                        |
 | Portal outage or unexpected behavior (M7 onward) | Set `PORTAL_SYNC_ENABLED=false` on the gateway. Cached and manual data remain available.                                                                                   |
 
-## M0 owner rollback drill and release
+### Vercel Instant Rollback and recovery
 
-1. In the preview project, deploy a trivial change and record the good and changed deployment IDs.
-2. Promote or redeploy the previous build and verify that the trivial change disappeared.
-3. Revert the trivial change on a branch, open a PR, and verify CI. Record the deployment IDs, revert PR, date and result here.
-4. After the M0 PR is merged, required checks pass, and the drill succeeds, run **Prepare milestone release** on main with version `0.1.0`. Review and merge the release PR after CI, then rerun the workflow to publish the GitHub Release. Configure `RELEASE_PLEASE_TOKEN` with contents, pull request, and issue write access so release PRs trigger CI.
+1. Open the project overview and select **Instant Rollback**. Verify the target commit, deployment URL, and affected production domain. Continue and confirm.
+2. Verify the overview identifies the intended restored deployment and the production URL responds. Rollback restores the selected build and its build-time environment.
+3. Create a branch from current main and revert the bad squash commit. Verify the diff, open a PR, and wait for required CI and the Vercel preview before squash-merging.
+4. Find the merge commit's deployment in Vercel. While rollback is active it can be **Ready / Production / Staged** with **Assigning Custom Domains / Skipped**. A successful build alone does not establish that the production domain has recovered.
+5. On that deployment, use **Deployment Actions → Promote**. Check the commit and domain. The dialog should state **This action will undo the current Instant Rollback**. Confirm the promotion. The project overview's **Manage** dialog is another recovery entry point.
+6. Reload and verify **Production / Current**, the intended commit, and the production domain on that deployment. Verify the next main merge automatically becomes current.
 
-Drill status: pending owner execution.
+Promoting the recovery deployment undoes Instant Rollback and restores automatic assignment of production domains. See [Vercel's rollback documentation](https://vercel.com/docs/instant-rollback).
+
+## M0 rollback drill record
+
+Completed on December 5, 2026, Asia/Calcutta.
+
+| Stage                             | Commit                                     | Vercel deployment                                                                                                 |
+| --------------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| A, verified baseline from PR #1   | `82546e3981143c2f29cd1b8d1f6b83d03cb1624a` | [ihX7DbmkkAhWeBqMiKtEwjaFdLAr](https://vercel.com/agnis-projects-f09f3745/bunkbuddy/ihX7DbmkkAhWeBqMiKtEwjaFdLAr) |
+| B, README drill change from PR #7 | `7983fc65ad22022172518bee42daae860a5b5bfa` | [BZ4w4Ufche8H5XogASEtDVJ4Ry7D](https://vercel.com/agnis-projects-f09f3745/bunkbuddy/BZ4w4Ufche8H5XogASEtDVJ4Ry7D) |
+| C, recovery from PR #8            | `f3c6f50afcad5430c0888f46f0bd25c0a28d9be2` | [zRmY4SL2iDVLLBCfPFdNkv79dVXU](https://vercel.com/agnis-projects-f09f3745/bunkbuddy/zRmY4SL2iDVLLBCfPFdNkv79dVXU) |
+
+- Rolled production back from B to A using Instant Rollback and verified the project overview showed A.
+- [PR #8](https://github.com/Agni-Codes/bunkbuddy/pull/8) reverted the exact README-only change from PR #7. Its source tree matches A. [Required CI](https://github.com/Agni-Codes/bunkbuddy/actions/runs/47521968394) and its Vercel preview passed before squash merge.
+- C built successfully and was staged while rollback was active. Promoted C through the dialog explicitly undoing Instant Rollback.
+- Reloaded C and verified **Current**, commit `f3c6f50`, and the production domain. The production URL returned HTTP 200 with the BunkBuddy app shell.
+- A and B have identical application code. Deployment IDs, source commits, and production domain assignments establish the drill outcome.
+
+## Milestone releases
+
+Release M0 as `v0.1.0` only after the rollback drill, passing CI, and a healthy production deployment. This closes M0. M1 then implements the pure TypeScript calculation engine in `packages/core`, with the spec's test vectors, 100% line coverage, and planner comparison against brute force. M1 ends at `v0.2.0`.
+
+The checked-in **Prepare milestone release** workflow uses `RELEASE_PLEASE_TOKEN`. That repository secret was absent when M0 was closed. For this release, update `version.txt` and `CHANGELOG.md` through a PR, merge after required checks, and publish the GitHub Release at that exact verified merge commit. Verify the tag resolves to it.
+
+For future automated releases, the owner can configure the existing workflow's token with contents, pull-request, and issue write access so release PRs trigger CI. Run **Prepare milestone release** on main with the milestone version, review and merge its release PR after CI, then rerun the workflow to publish.
+
+TODO(owner) Confirm institution attendance, marks, grade scale, credits, rounding, repeats, and backlog rules before replacing example calculations with university-specific regulations. Gateway hosting and portal discovery remain later milestone inputs.
 
 ## Lighthouse
 
