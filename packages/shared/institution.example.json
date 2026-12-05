@@ -1,0 +1,78 @@
+{
+  "institutionId": "default",
+  "attendance": {
+    "minOverallPercent": 75,
+    "minPerSubjectPercent": 75,
+    "rounding": "none"
+  },
+  "grading": {
+    "mode": "absolute",
+    "scale": [
+      {
+        "grade": "O",
+        "minPercent": 90,
+        "points": 10
+      },
+      {
+        "grade": "A+",
+        "minPercent": 80,
+        "points": 9
+      },
+      {
+        "grade": "A",
+        "minPercent": 70,
+        "points": 8
+      },
+      {
+        "grade": "B+",
+        "minPercent": 60,
+        "points": 7
+      },
+      {
+        "grade": "B",
+        "minPercent": 50,
+        "points": 6
+      },
+      {
+        "grade": "C",
+        "minPercent": 40,
+        "points": 5
+      },
+      {
+        "grade": "F",
+        "minPercent": 0,
+        "points": 0
+      }
+    ],
+    "passRules": {
+      "minExternalPercent": 40,
+      "minTotalPercent": 40
+    },
+    "rounding": "none"
+  },
+  "cgpaMode": "credit_weighted",
+  "predictionSpread": 10,
+  "defaultComponents": [
+    {
+      "name": "Internal 1",
+      "kind": "internal",
+      "maxMarks": 20,
+      "weightPercent": 20
+    },
+    {
+      "name": "Internal 2",
+      "kind": "internal",
+      "maxMarks": 20,
+      "weightPercent": 20
+    },
+    {
+      "name": "End Semester",
+      "kind": "external",
+      "maxMarks": 100,
+      "weightPercent": 60
+    }
+  ],
+  "planner": {
+    "toughEffortFraction": 0.8
+  }
+}

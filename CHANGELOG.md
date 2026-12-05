@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add the pure TypeScript attendance, weighted marks, grading, GPA, and target SGPA calculation engine.
+- Enforce 100% core line coverage and verify the planner against exhaustive marks search.
+- Add the example institution configuration with explicit owner-reviewable grading and planner settings.
+
 ## 0.1.0 — 2026-12-05
 
 - Bootstrap the v2 TypeScript workspace, Vite preview, CI, and rollback tooling.

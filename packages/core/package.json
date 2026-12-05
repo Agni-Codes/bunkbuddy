@@ -1,5 +1,9 @@
 {
   "name": "@bunkbuddy/core",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "types": "./src/index.ts"
 }

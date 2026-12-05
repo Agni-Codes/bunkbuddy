@@ -5,6 +5,9 @@ export default defineConfig({
   plugins: [react()],
   test: {
     include: ["apps/**/*.test.{ts,tsx}", "packages/**/*.test.ts"],
-    coverage: { include: ["apps/web/src/App.tsx", "packages/**/src/**/*.ts"] },
+    coverage: {
+      include: ["apps/web/src/App.tsx", "packages/**/src/**/*.ts"],
+      thresholds: { "packages/core/src/**": { lines: 100 } },
+    },
   },
 });
