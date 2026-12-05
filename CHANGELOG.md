@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Adopt the root `BunkBuddy_Codex_Build_Spec.md` as the canonical v2.1 specification and link it from contributor and operational documentation.
+- Record the reviewed audit corrections, provisional editable academic rules, existing milestone progress and remaining acceptance gaps.
+
 ## 0.1.0 — 2026-12-05
 
 - Bootstrap the v2 TypeScript workspace, Vite preview, CI, and rollback tooling.
