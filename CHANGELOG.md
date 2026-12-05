@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Adopt the root `BunkBuddy_Codex_Build_Spec.md` as the canonical v2.1 specification and link it from contributor and operational documentation.
+- Record the reviewed audit corrections, provisional editable academic rules, existing milestone progress and remaining acceptance gaps.
+
 - Reconcile M2 with the merged M1 baseline while preserving academic rules, editable settings, database tests and core coverage enforcement.
 
 - Add an editable, validated academic-rule settings screen with Supabase email sign-in and per-account persistence.
