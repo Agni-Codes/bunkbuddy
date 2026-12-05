@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add user-provided theory and practical assessment configuration, including the P/4 grade band and cumulative credit-weighted CGPA.
+- Add MOOC higher-of scoring and configurable, provisional SEGC-V assessment support.
+- Preserve pending assessments and document the distinction between supplied rules and officially verified regulations.
+
 - Add the pure TypeScript attendance, weighted marks, grading, GPA, and target SGPA calculation engine.
 - Enforce 100% core line coverage and verify the planner against exhaustive marks search.
 - Add the example institution configuration with explicit owner-reviewable grading and planner settings.
