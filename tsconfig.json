@@ -1,8 +1,10 @@
 {
   "extends": "./tsconfig.base.json",
+  "compilerOptions": { "resolveJsonModule": true },
   "include": [
     "e2e",
-    "packages/core/src",
+    "packages",
+    "supabase/tests",
     "playwright.config.ts",
     "vitest.config.ts"
   ]

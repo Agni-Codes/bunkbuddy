@@ -1,0 +1,58 @@
+{
+  "institutionId": "default",
+  "provenance": {
+    "source": "user-provided evaluation rules, December 5, 2026",
+    "officiallyVerified": false,
+    "additionalPassRules": null,
+    "roundingPolicy": "unverified; none preserves raw totals until confirmed"
+  },
+  "grading": {
+    "rounding": "none",
+    "scale": [
+      { "grade": "O", "minPercent": 90, "points": 10 },
+      { "grade": "A+", "minPercent": 80, "points": 9 },
+      { "grade": "A", "minPercent": 70, "points": 8 },
+      { "grade": "B+", "minPercent": 60, "points": 7 },
+      { "grade": "B", "minPercent": 50, "points": 6 },
+      { "grade": "C", "minPercent": 40, "points": 5 },
+      { "grade": "P", "minPercent": 35, "points": 4 },
+      { "grade": "F", "minPercent": 0, "points": 0 }
+    ]
+  },
+  "cgpaMode": "credit_weighted",
+  "assessments": {
+    "theory": {
+      "provisional": false,
+      "components": [
+        { "id": "cie1", "name": "CIE-I", "maxMarks": 80, "weightPercent": 16 },
+        { "id": "mse", "name": "MSE", "maxMarks": 80, "weightPercent": 16 },
+        { "id": "cie2", "name": "CIE-II", "maxMarks": 40, "weightPercent": 8 },
+        { "id": "ese", "name": "ESE", "maxMarks": 60, "weightPercent": 60 }
+      ]
+    },
+    "practical": {
+      "provisional": false,
+      "components": [
+        { "id": "cie1", "name": "CIE-I", "maxMarks": 120, "weightPercent": 24 },
+        { "id": "mse", "name": "MSE", "maxMarks": 120, "weightPercent": 24 },
+        { "id": "cie2", "name": "CIE-II", "maxMarks": 60, "weightPercent": 12 },
+        {
+          "id": "ese",
+          "name": "Practical ESE",
+          "maxMarks": 40,
+          "weightPercent": 40
+        }
+      ]
+    },
+    "mooc": {
+      "credits": 2,
+      "policy": {
+        "certificateWeight": 0.2,
+        "eseWeight": 0.8,
+        "allowCertificateOnly": true
+      },
+      "eseRawMaximum": null
+    },
+    "segcv": { "credits": 1, "provisional": true, "components": null }
+  }
+}
