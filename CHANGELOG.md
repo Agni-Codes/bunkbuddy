@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reconcile M2 with the merged M1 baseline while preserving academic rules, editable settings, database tests and core coverage enforcement.
+
 - Add an editable, validated academic-rule settings screen with Supabase email sign-in and per-account persistence.
 - Add the initial database migration, user isolation policies, shared Zod schemas, and revision checks for conflicting edits.
 - Make MOOC weights and the certificate-only selection toggle runtime-configurable while retaining initial defaults.
