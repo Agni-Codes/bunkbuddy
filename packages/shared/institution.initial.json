@@ -46,7 +46,11 @@
     },
     "mooc": {
       "credits": 2,
-      "policy": "higher_of_20_percent_certificate_80_percent_ese_or_certificate",
+      "policy": {
+        "certificateWeight": 0.2,
+        "eseWeight": 0.8,
+        "allowCertificateOnly": true
+      },
       "eseRawMaximum": null
     },
     "segcv": { "credits": 1, "provisional": true, "components": null }

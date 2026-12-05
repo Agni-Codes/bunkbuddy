@@ -217,6 +217,38 @@ describe("user-provided academic configuration", () => {
 });
 
 describe("MOOC higher-of policy", () => {
+  test("accepts edited weights and selection policy without changing defaults", () => {
+    const edited = {
+      certificateWeight: 0.5,
+      eseWeight: 0.5,
+      allowCertificateOnly: false,
+    };
+    expect(
+      calculateMooc(90, { score: 50, maxMarks: 100 }, grading, edited).total,
+    ).toBe(70);
+    expect(
+      calculateMooc(90, { score: 50, maxMarks: 100 }, grading, {
+        ...edited,
+        allowCertificateOnly: true,
+      }).total,
+    ).toBe(90);
+    expect(
+      calculateMooc(60, { score: 90, maxMarks: 100 }, grading, mooc.policy)
+        .total,
+    ).toBe(84);
+    expect(() =>
+      calculateMooc(60, { score: 90, maxMarks: 100 }, grading, {
+        ...edited,
+        eseWeight: 0.8,
+      }),
+    ).toThrow();
+    expect(() =>
+      calculateMooc(60, { score: 90, maxMarks: 100 }, grading, {
+        ...edited,
+        certificateWeight: -1,
+      }),
+    ).toThrow();
+  });
   test("chooses the better path after normalizing ESE raw marks", () => {
     expect(
       calculateMooc(60, { score: 54, maxMarks: 60 }, grading),

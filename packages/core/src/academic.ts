@@ -18,6 +18,18 @@ export interface AssessmentDefinition {
     | null;
 }
 
+export interface MoocPolicy {
+  certificateWeight: number;
+  eseWeight: number;
+  allowCertificateOnly: boolean;
+}
+
+export const initialMoocPolicy: Readonly<MoocPolicy> = {
+  certificateWeight: 0.2,
+  eseWeight: 0.8,
+  allowCertificateOnly: true,
+};
+
 function suppliedGrade(percent: number, grading: AcademicGrading): GradeBand {
   // Apply supplied boundaries only. Additional exam-specific pass rules are unverified.
   return gradeForPercent(percent, {
@@ -72,7 +84,12 @@ export function calculateMooc(
   certificatePercent: number | null,
   ese: { score: number | null; maxMarks: number },
   grading: AcademicGrading,
+  policy: MoocPolicy = initialMoocPolicy,
 ) {
+  inRange(policy.certificateWeight, 0, 1);
+  inRange(policy.eseWeight, 0, 1);
+  if (Math.abs(policy.certificateWeight + policy.eseWeight - 1) > 1e-10)
+    throw new RangeError("MOOC weights must total one");
   inRange(ese.maxMarks, Number.MIN_VALUE, Number.MAX_VALUE);
   if (certificatePercent !== null) inRange(certificatePercent, 0, 100);
   if (ese.score !== null) inRange(ese.score, 0, ese.maxMarks);
@@ -82,11 +99,19 @@ export function calculateMooc(
   const blended =
     certificatePercent === null || esePercent === null
       ? null
-      : 0.2 * certificatePercent + 0.8 * esePercent;
+      : policy.certificateWeight * certificatePercent +
+        policy.eseWeight * esePercent;
   const rawTotal =
     blended === null
       ? null
-      : Math.min(100, snapInteger(Math.max(certificatePercent!, blended)));
+      : Math.min(
+          100,
+          snapInteger(
+            policy.allowCertificateOnly
+              ? Math.max(certificatePercent!, blended)
+              : blended,
+          ),
+        );
   return {
     certificatePercent,
     esePercent,
