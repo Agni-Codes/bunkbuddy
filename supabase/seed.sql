@@ -1,0 +1,3 @@
+-- User-owned tables start empty. Auth creates profiles through the insert trigger.
+-- The browser offers institution.initial.json as an editable personal template.
+-- No credentials, fabricated students, or official regulation claims are seeded.

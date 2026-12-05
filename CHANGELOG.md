@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Reconcile M2 with the merged M1 baseline while preserving academic rules, editable settings, database tests and core coverage enforcement.
+
+- Add an editable, validated academic-rule settings screen with Supabase email sign-in and per-account persistence.
+- Add the initial database migration, user isolation policies, shared Zod schemas, and revision checks for conflicting edits.
+- Make MOOC weights and the certificate-only selection toggle runtime-configurable while retaining initial defaults.
+
+- Add user-provided theory and practical assessment configuration, including the P/4 grade band and cumulative credit-weighted CGPA.
+- Add MOOC higher-of scoring and configurable, provisional SEGC-V assessment support.
+- Preserve pending assessments and document the distinction between supplied rules and officially verified regulations.
+
 - Add the pure TypeScript attendance, weighted marks, grading, GPA, and target SGPA calculation engine.
 - Enforce 100% core line coverage and verify the planner against exhaustive marks search.
 - Add the example institution configuration with explicit owner-reviewable grading and planner settings.
