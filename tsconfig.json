@@ -1,5 +1,6 @@
 {
   "extends": "./tsconfig.base.json",
+  "compilerOptions": { "resolveJsonModule": true },
   "include": [
     "e2e",
     "packages/core/src",

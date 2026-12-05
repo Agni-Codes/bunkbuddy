@@ -1,4 +1,12 @@
 export { attendance, type AttendanceInput } from "./attendance";
+export {
+  calculateAssessment,
+  calculateMooc,
+  initialMoocPolicy,
+  type MoocPolicy,
+  type AcademicGrading,
+  type AssessmentDefinition,
+} from "./academic";
 export { round, type Rounding } from "./numbers";
 export {
   cgpa,
