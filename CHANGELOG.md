@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Start M3 with the warm light/dark responsive shell, self-hosted fonts, sample academic screens and keyboard command palette.
+- Add persisted appearance controls, reduced-motion support, original mascot placeholders and the UI gallery while retaining the academic rules editor.
+
 - Reconcile M2 with the merged M1 baseline while preserving academic rules, editable settings, database tests and core coverage enforcement.
 
 - Add an editable, validated academic-rule settings screen with Supabase email sign-in and per-account persistence.
