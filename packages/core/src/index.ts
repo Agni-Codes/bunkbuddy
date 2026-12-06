@@ -24,3 +24,4 @@ export {
   type PlannerSubject,
   type GradeOption,
 } from "./planner";
+export * from "./timetable";
