@@ -1,12 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { createClient, type User } from "@supabase/supabase-js";
+import { type User } from "@supabase/supabase-js";
 import { academicConfigSchema } from "@bunkbuddy/shared";
 import initial from "../../../packages/shared/institution.initial.json";
 
-const url = import.meta.env.VITE_SUPABASE_URL;
-const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
-const client =
-  url && key ? createClient(url, key, { auth: { flowType: "pkce" } }) : null;
+import { supabase as client } from "./lib/supabase";
 const initialText = JSON.stringify(initial, null, 2);
 
 export default function AcademicSettings() {
