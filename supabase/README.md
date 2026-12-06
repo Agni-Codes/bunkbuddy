@@ -23,3 +23,5 @@ The documented rollback is `rollback/202612050001_initial.sql`. It deletes the t
 Portal sync, snapshots retention, gateway writes, and offline edit replay remain later milestones.
 
 M4b P1 is documented in [timetable-foundation.md](timetable-foundation.md), including the additive D1 migration, authenticated mutation contract, ownership tests and rollback/recovery. It does not change the M2 setup or enable portal integration.
+
+M4b P3 D2 setup, security, private Storage lifecycle and guarded recovery are documented in [sources-csv.md](../docs/sources-csv.md). M2/D1 migrations remain unchanged; hosted installation is deferred.
