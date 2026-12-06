@@ -21,3 +21,5 @@ Settings updates include the loaded revision in their filter. A database trigger
 The documented rollback is `rollback/202612050001_initial.sql`. It deletes the tables and their data. Use it only against disposable development databases or after backup and explicit recovery planning. Applied production migrations should receive a new corrective migration. The current application version still works with the added tables if the frontend is reverted.
 
 Portal sync, snapshots retention, gateway writes, and offline edit replay remain later milestones.
+
+M4b P1 is documented in [timetable-foundation.md](timetable-foundation.md), including the additive D1 migration, authenticated mutation contract, ownership tests and rollback/recovery. It does not change the M2 setup or enable portal integration.
