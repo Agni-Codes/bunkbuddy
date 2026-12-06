@@ -82,3 +82,7 @@ CI checks accessibility, performance, LCP, layout shift, and a Lighthouse input-
 ## M4b P2 manual timetable
 
 See [manual-timetable.md](manual-timetable.md) for /timetable, account setup, conflict review, local database-backed browser tests and UI rollback. P2 is stacked on PR #15 and does not apply D1 to hosted Supabase. Preserve existing Supabase settings and Vercel build configuration; allowlist trusted /timetable Auth redirects only in an approved development environment. CSV, uploads/OCR and TCS remain outside this package.
+
+## M4b P3 academic sources and CSV
+
+See [sources-csv.md](sources-csv.md) for D2, the separate academic API, private Storage policies, CSV format, deletion reconciliation and rollback. No hosted migration or bucket is applied by CI/build. Configure the service and cleanup only in an approved development environment; retain existing P1/P2 behavior.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add M4b P3 private PDF/image calendar sources and atomic, revision-aware timetable CSV preview/import/export with server content validation, private storage policies and retryable deletion. Hosted D2 rollout remains deferred.
+
 - Add M4b P2 manual timetable UI: account-backed semester/section/version selection, class and exception CRUD, weekly projection, explicit conflict review and revision-aware saves. Preserve D1 and defer hosted migration rollout.
 
 - Add M4b P1 timetable foundation: scoped sections, versions, entries and recurring exceptions, revision-checked writes, append-only history, shared validation and database isolation/rollback tests.

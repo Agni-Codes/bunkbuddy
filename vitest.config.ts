@@ -10,7 +10,14 @@ export default defineConfig({
       "supabase/tests/**/*.test.ts",
     ],
     coverage: {
-      include: ["apps/web/src/App.tsx", "packages/**/src/**/*.ts"],
+      include: [
+        "apps/web/src/App.tsx",
+        "apps/academic-api/src/app.ts",
+        "apps/academic-api/src/backend.ts",
+        "apps/academic-api/src/files.ts",
+        "apps/academic-api/src/cleanup.ts",
+        "packages/**/src/**/*.ts",
+      ],
       thresholds: { "packages/core/src/**": { lines: 100 } },
     },
   },

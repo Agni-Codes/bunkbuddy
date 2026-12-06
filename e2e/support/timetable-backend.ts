@@ -1,19 +1,25 @@
-// Test-only Supabase HTTP facade backed by the unmodified M2 + D1 PostgreSQL migrations.
-// It is never imported by the application or included in a production build.
+// Test-only Supabase/Auth/Storage transport. SQL behavior uses the actual M2, D1 and D2 migrations.
+// File bytes live in an isolated in-memory store, never a hosted bucket or production bundle.
 import {
   createServer as createHttpServer,
   type IncomingMessage,
 } from "node:http";
-import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { fileURLToPath } from "node:url";
-import { PGlite } from "@electric-sql/pglite";
 import { createServer as createViteServer } from "vite";
 import type { Page } from "@playwright/test";
-
-export const alice = "00000000-0000-4000-8000-000000000001";
-export const bob = "00000000-0000-4000-8000-000000000002";
+import {
+  createP3Database,
+  p3Login,
+  p3Rpc,
+  p3Alice as alice,
+  p3Bob as bob,
+} from "../../supabase/tests/p3-database";
+import { createBackend } from "../../apps/academic-api/src/backend";
+import { createAcademicApi } from "../../apps/academic-api/src/app";
+export { alice, bob };
+const serviceKey = "test-only-service-key";
 const tables = new Set([
   "semesters",
   "academic_sections",
@@ -21,6 +27,9 @@ const tables = new Set([
   "timetable_entries",
   "timetable_exceptions",
   "calendar_revisions",
+  "academic_sources",
+  "timetable_import_batches",
+  "timetable_import_rows",
 ]);
 const columns = new Set([
   "user_id",
@@ -29,28 +38,29 @@ const columns = new Set([
   "section_id",
   "version_id",
   "deleted_at",
+  "batch_id",
+  "source_id",
+  "status",
 ]);
+const rpcs = new Set([
+  "m4b_save_timetable",
+  "m4b_source_begin",
+  "m4b_source_uploaded",
+  "m4b_source_delete",
+  "m4b_import_stage",
+  "m4b_import_commit",
+]);
+async function bytes(req: IncomingMessage) {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks);
+}
 async function body(req: IncomingMessage) {
-  let result = "";
-  for await (const chunk of req) result += chunk;
-  if (result.length > 100000) throw new Error("Test request too large");
-  return result ? JSON.parse(result) : {};
+  const buffer = await bytes(req);
+  return buffer.length ? JSON.parse(buffer.toString()) : {};
 }
 export async function startTimetableBackend() {
-  const db = new PGlite();
-  await db.exec(
-    "create schema auth; create table auth.users(id uuid primary key); create role anon; create role authenticated; create role service_role bypassrls; create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$; grant usage on schema auth to authenticated,service_role; grant execute on function auth.uid() to authenticated,service_role;",
-  );
-  for (const name of [
-    "202612050001_initial.sql",
-    "202612060001_m4b_timetable_foundation.sql",
-  ])
-    await db.exec(
-      await readFile(
-        new URL("../../supabase/migrations/" + name, import.meta.url),
-        "utf8",
-      ),
-    );
+  const db = await createP3Database(false);
   await db.query("insert into auth.users values($1),($2)", [alice, bob]);
   const exp = Math.floor(Date.now() / 1000) + 3600;
   const token = (id: string) =>
@@ -76,7 +86,10 @@ export async function startTimetableBackend() {
     user_metadata: {},
     created_at: "2027-01-01T00:00:00Z",
   });
-  let missing = false;
+  let missing = false,
+    failCleanup = false,
+    failUpload = false,
+    loseFinalizeResponse = false;
   let queue = Promise.resolve();
   function serial<T>(action: () => Promise<T>): Promise<T> {
     const job = queue.then(action);
@@ -86,10 +99,7 @@ export async function startTimetableBackend() {
     );
     return job;
   }
-  async function login(id: string) {
-    await db.exec("reset role;set role authenticated");
-    await db.query("select set_config('request.jwt.claim.sub',$1,false)", [id]);
-  }
+  const objects = new Map<string, { bytes: Buffer; type: string }>();
   const http = createHttpServer((req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader(
@@ -99,7 +109,7 @@ export async function startTimetableBackend() {
           "authorization,apikey,content-type,x-client-info,prefer,accept,x-supabase-api-version",
       ),
     );
-    res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+    res.setHeader("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS");
     if (req.method === "OPTIONS") {
       res.writeHead(204);
       res.end();
@@ -107,40 +117,107 @@ export async function startTimetableBackend() {
     }
     void serial(async () => {
       try {
-        const url = new URL(req.url ?? "/", "http://localhost");
-        const id = identities.get(
-          (req.headers.authorization ?? "").replace(/^Bearer /, ""),
-        );
-        if (!id) {
+        const url = new URL(req.url ?? "/", "http://localhost"),
+          bearer = (req.headers.authorization ?? "").replace(/^Bearer /, ""),
+          id = identities.get(bearer),
+          service = bearer === serviceKey;
+        if (!id && !service) {
           res.writeHead(401);
           res.end(
             JSON.stringify({ message: "Test session required", code: "401" }),
           );
           return;
         }
-        await login(id);
+        await p3Login(db, id ?? null, service);
         let result: unknown;
-        if (url.pathname === "/auth/v1/user") result = user(id);
-        else if (url.pathname === "/auth/v1/logout") {
+        if (url.pathname === "/auth/v1/user") {
+          if (!id) throw new Error("User token required");
+          result = user(id);
+        } else if (url.pathname === "/auth/v1/logout") {
           res.writeHead(204);
           res.end();
           return;
-        } else if (url.pathname === "/rest/v1/rpc/m4b_save_timetable") {
+        } else if (url.pathname.startsWith("/storage/v1/object/")) {
+          const path = decodeURIComponent(
+            url.pathname
+              .replace("/storage/v1/object/", "")
+              .replace(/^authenticated\//, ""),
+          );
+          if (path === "academic-sources" && req.method === "DELETE") {
+            if (failCleanup)
+              throw Object.assign(new Error("Synthetic cleanup failure"), {
+                code: "storage_failed",
+              });
+            const p = await body(req);
+            result = [];
+            for (const key of p.prefixes as string[]) {
+              const deleted = await db.query<{ name: string }>(
+                "delete from storage.objects where bucket_id='academic-sources' and name=$1 returning name",
+                [key],
+              );
+              if (deleted.rows.length) {
+                objects.delete(key);
+                (result as unknown[]).push({ name: key });
+              }
+            }
+          } else if (path.startsWith("academic-sources/")) {
+            const key = path.slice("academic-sources/".length);
+            if (req.method === "POST") {
+              if (failUpload)
+                throw Object.assign(new Error("Synthetic upload failure"), {
+                  code: "storage_failed",
+                });
+              const content = await bytes(req);
+              await db.query(
+                "insert into storage.objects(bucket_id,name) values('academic-sources',$1)",
+                [key],
+              );
+              objects.set(key, {
+                bytes: content,
+                type: String(
+                  req.headers["content-type"] ?? "application/octet-stream",
+                ),
+              });
+              result = { Key: "academic-sources/" + key, Id: randomUUID() };
+            } else {
+              const visible = (
+                await db.query(
+                  "select id from storage.objects where bucket_id='academic-sources' and name=$1",
+                  [key],
+                )
+              ).rows.length;
+              const value = objects.get(key);
+              if (!visible || !value) {
+                res.writeHead(404, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ message: "Object unavailable" }));
+                return;
+              }
+              res.writeHead(200, { "Content-Type": value.type });
+              res.end(value.bytes);
+              return;
+            }
+          } else {
+            res.writeHead(404);
+            res.end();
+            return;
+          }
+        } else if (url.pathname.startsWith("/rest/v1/rpc/")) {
+          const name = url.pathname.split("/").pop()!;
+          if (!rpcs.has(name)) throw new Error("Unsupported test RPC");
           if (missing)
-            throw Object.assign(new Error("D1 missing"), { code: "PGRST202" });
-          const p = await body(req);
-          result = (
-            await db.query<{ result: unknown }>(
-              "select public.m4b_save_timetable($1,$2,$3,$4::jsonb,$5) result",
-              [
-                p.p_entity,
-                p.p_id,
-                p.p_expected_revision,
-                JSON.stringify(p.p_data),
-                p.p_acknowledge_conflicts ?? false,
-              ],
-            )
-          ).rows[0].result;
+            throw Object.assign(new Error("Foundation missing"), {
+              code: "PGRST202",
+            });
+          const args = await body(req);
+          result = await p3Rpc(db, name, args);
+          if (
+            loseFinalizeResponse &&
+            name === "m4b_source_uploaded" &&
+            args.p_success
+          ) {
+            loseFinalizeResponse = false;
+            throw new Error("Synthetic lost finalize response");
+          }
         } else {
           const table = url.pathname.replace("/rest/v1/", "");
           if (!tables.has(table)) throw new Error("Unsupported test endpoint");
@@ -155,23 +232,45 @@ export async function startTimetableBackend() {
               )
             ).rows[0].row;
           } else {
-            const args: string[] = [],
+            const args: unknown[] = [],
               where: string[] = [];
+            let order = "";
             for (const [key, value] of url.searchParams) {
               if (key === "select") continue;
-              if (!columns.has(key)) throw new Error("Unexpected test filter");
-              if (value === "is.null") where.push(key + " is null");
+              if (key === "limit") {
+                if (value !== "100") throw new Error("Unexpected limit");
+                continue;
+              }
+              if (key === "order") {
+                const parts = value.split(".");
+                if (!["created_at", "row_number", "id"].includes(parts[0]))
+                  throw new Error("Unexpected sort");
+                order =
+                  " order by " +
+                  parts[0] +
+                  (parts[1] === "desc" ? " desc" : " asc");
+                continue;
+              }
+              if (!columns.has(key)) throw new Error("Unexpected filter");
+              if (value.startsWith("gt.")) {
+                args.push(value.slice(3));
+                where.push(key + ">$" + args.length);
+              } else if (value.startsWith("in.(") && value.endsWith(")")) {
+                args.push(value.slice(4, -1).split(","));
+                where.push(key + "=any($" + args.length + "::text[])");
+              } else if (value === "is.null") where.push(key + " is null");
               else if (value.startsWith("eq.")) {
                 args.push(value.slice(3));
                 where.push(key + "=$" + args.length);
-              } else throw new Error("Unexpected test operator");
+              } else throw new Error("Unexpected operator");
             }
             const rows = (
               await db.query<{ row: unknown }>(
                 "select to_jsonb(t) row from public." +
                   table +
                   " t" +
-                  (where.length ? " where " + where.join(" and ") : ""),
+                  (where.length ? " where " + where.join(" and ") : "") +
+                  order,
                 args,
               )
             ).rows.map((r) => r.row);
@@ -183,24 +282,28 @@ export async function startTimetableBackend() {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(result));
       } catch (error) {
-        const problem = error as { code?: string; message: string };
+        const p = error as { message: string; code?: string };
         res.writeHead(400, { "Content-Type": "application/json" });
         res.end(
-          JSON.stringify({
-            code: problem.code ?? "request",
-            message: problem.message,
-          }),
+          JSON.stringify({ code: p.code ?? "request", message: p.message }),
         );
       }
     });
   });
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
   const address = http.address();
-  if (!address || typeof address === "string") throw new Error("No API port");
-  const api = "http://127.0.0.1:" + address.port;
-  const root = fileURLToPath(new URL("../../apps/web/", import.meta.url));
+  if (!address || typeof address === "string")
+    throw new Error("No fixture port");
+  const api = "http://127.0.0.1:" + address.port,
+    origins: string[] = [];
+  const academicApp = await createAcademicApi(
+    createBackend(api, serviceKey),
+    origins,
+    { uploadsPerMinute: 200, requestsPerMinute: 500 },
+  );
+  const academicUrl = await academicApp.listen({ port: 0, host: "127.0.0.1" });
   const vite = await createViteServer({
-    root,
+    root: fileURLToPath(new URL("../../apps/web/", import.meta.url)),
     configFile: fileURLToPath(
       new URL("../../apps/web/vite.config.ts", import.meta.url),
     ),
@@ -209,14 +312,29 @@ export async function startTimetableBackend() {
       "import.meta.env.VITE_SUPABASE_URL": JSON.stringify(api),
       "import.meta.env.VITE_SUPABASE_ANON_KEY":
         JSON.stringify("test-public-key"),
+      "import.meta.env.VITE_ACADEMIC_API_URL": JSON.stringify(academicUrl),
     },
   });
   await vite.listen();
   const appAddress = vite.httpServer?.address();
   if (!appAddress || typeof appAddress === "string")
     throw new Error("No UI port");
+  const uiUrl = "http://127.0.0.1:" + appAddress.port;
+  origins.push(uiUrl);
   return {
-    url: "http://127.0.0.1:" + appAddress.port,
+    url: uiUrl,
+    academicUrl,
+    storageUrl: api,
+    token,
+    loseFinalizeResponse() {
+      loseFinalizeResponse = true;
+    },
+    failCleanup(value: boolean) {
+      failCleanup = value;
+    },
+    failUpload(value: boolean) {
+      failUpload = value;
+    },
     async signIn(page: Page, id = alice) {
       await page.addInitScript(
         ({ session }) =>
@@ -236,35 +354,69 @@ export async function startTimetableBackend() {
     missing(value: boolean) {
       missing = value;
     },
+    async setup(number = 9) {
+      return serial(async () => {
+        await p3Login(db, alice);
+        const semester = randomUUID(),
+          section = randomUUID(),
+          version = randomUUID();
+        await db.query(
+          "insert into public.semesters(id,user_id,number,label) values($1,$2,$3,$4)",
+          [semester, alice, number, "Synthetic semester " + number],
+        );
+        await p3Rpc(db, "m4b_save_timetable", {
+          p_entity: "academic_sections",
+          p_id: section,
+          p_expected_revision: 0,
+          p_data: { semester_id: semester, label: "A" },
+        });
+        await p3Rpc(db, "m4b_save_timetable", {
+          p_entity: "timetable_versions",
+          p_id: version,
+          p_expected_revision: 0,
+          p_data: {
+            semester_id: semester,
+            section_id: section,
+            label: "Synthetic window",
+            timezone: "Asia/Kolkata",
+          },
+        });
+        return { semester, section, version };
+      });
+    },
     async bumpEntry(id: string) {
       await serial(async () => {
-        await login(alice);
+        await p3Login(db, alice);
         const revision = (
           await db.query<{ revision: number }>(
             "select revision from public.timetable_entries where id=$1",
             [id],
           )
         ).rows[0].revision;
-        await db.query(
-          "select public.m4b_save_timetable('timetable_entries',$1,$2,$3::jsonb,true)",
-          [id, revision, JSON.stringify({ faculty: "Changed in another tab" })],
-        );
+        await p3Rpc(db, "m4b_save_timetable", {
+          p_entity: "timetable_entries",
+          p_id: id,
+          p_expected_revision: revision,
+          p_data: { faculty: "Changed in another tab" },
+          p_acknowledge_conflicts: true,
+        });
       });
     },
-    async entryId(subject: string) {
+    async entryId(subject: string, version?: string) {
       return serial(async () => {
-        await login(alice);
+        await p3Login(db, alice);
         return (
           await db.query<{ id: string }>(
-            "select id from public.timetable_entries where subject_label=$1 and deleted_at is null",
-            [subject],
+            "select id from public.timetable_entries where subject_label=$1 and deleted_at is null" +
+              (version ? " and version_id=$2" : ""),
+            version ? [subject, version] : [subject],
           )
         ).rows[0].id;
       });
     },
     async revisions(id: string) {
       return serial(async () => {
-        await login(alice);
+        await p3Login(db, alice);
         return Number(
           (
             await db.query<{ n: number }>(
@@ -277,6 +429,7 @@ export async function startTimetableBackend() {
     },
     async close() {
       await vite.close();
+      await academicApp.close();
       await new Promise<void>((resolve) => http.close(() => resolve()));
       await queue;
       await db.close();
