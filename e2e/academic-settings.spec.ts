@@ -5,6 +5,10 @@ test("opens an editable rule template and rejects invalid edits", async ({
 }) => {
   await page.goto("/");
   await page
+    .getByRole("navigation", { name: "Main navigation" })
+    .getByRole("link", { name: "Settings", exact: true })
+    .click();
+  await page
     .getByRole("button", { name: "Academic rules", exact: true })
     .click();
   const editor = page.getByLabel("Editable rules (JSON)");
