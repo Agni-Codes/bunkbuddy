@@ -1,12 +1,12 @@
 export interface Preferences {
   theme: "light" | "dark";
   animation: "full" | "reduced" | "off";
-  anime: "light" | "full" | "off";
+  sidebarCollapsed: boolean;
 }
 export const defaultPreferences: Preferences = {
   theme: "light",
   animation: "full",
-  anime: "light",
+  sidebarCollapsed: false,
 };
 export function readPreferences(): Preferences {
   try {
@@ -18,7 +18,7 @@ export function readPreferences(): Preferences {
       animation: ["reduced", "off"].includes(saved?.animation)
         ? saved.animation
         : "full",
-      anime: ["full", "off"].includes(saved?.anime) ? saved.anime : "light",
+      sidebarCollapsed: saved?.sidebarCollapsed === true,
     };
   } catch {
     return { ...defaultPreferences };

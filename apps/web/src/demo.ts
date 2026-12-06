@@ -1,4 +1,5 @@
-import { attendance, marksDistribution, sgpa } from "@bunkbuddy/core";
+import { attendance, cgpa, marksDistribution, sgpa } from "@bunkbuddy/core";
+import initial from "../../../packages/shared/institution.initial.json";
 
 export const demoSubjects = [
   {
@@ -52,12 +53,45 @@ export const demoGpa = sgpa([
   { credits: 3, points: 8 },
   { credits: 3, points: 8 },
 ]);
-export const demoMarks = marksDistribution([
-  { maxMarks: 80, weightPercent: 16, score: 64 },
-  { maxMarks: 80, weightPercent: 16, score: 64 },
-  { maxMarks: 40, weightPercent: 8, score: 32 },
-  { maxMarks: 60, weightPercent: 60, score: null },
-]);
+// Explicit fixtures for the preview; never presented as account or portal records.
+export const demoSemesters = [
+  {
+    label: "Semester 1",
+    results: [
+      { credits: 4, points: 7 },
+      { credits: 6, points: 8 },
+    ],
+  },
+  {
+    label: "Semester 2",
+    results: [
+      { credits: 4, points: 8 },
+      { credits: 6, points: 8 },
+    ],
+  },
+  {
+    label: "Semester 3",
+    results: [
+      { credits: 4, points: 9 },
+      { credits: 6, points: 8 },
+    ],
+  },
+  {
+    label: "Current",
+    results: [
+      { credits: 4, points: 9 },
+      { credits: 6, points: 8 },
+    ],
+  },
+].map((semester) => ({ ...semester, value: sgpa(semester.results)! }));
+export const demoCgpa = cgpa(demoSemesters.map((semester) => semester.results));
+export const demoComponents = initial.assessments.theory.components.map(
+  (component, index) => ({
+    ...component,
+    score: [64, 64, 32, null][index],
+  }),
+);
+export const demoMarks = marksDistribution(demoComponents);
 export const percent = new Intl.NumberFormat("en", {
   style: "percent",
   maximumFractionDigits: 1,

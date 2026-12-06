@@ -28,10 +28,12 @@ test("theme text tokens meet AA contrast on surfaces and accent fills", async ()
       ["muted", surface],
     ]);
     pairs.push(
-      ...["pink", "mint", "butter", "coral", "lavender", "sky"].map((fill) => [
-        "on-accent",
-        fill,
-      ]),
+      ["on-accent", "accent"],
+      ["accent", "accent-soft"],
+      ["muted", "sidebar"],
+      ["positive", "positive-bg"],
+      ["risk", "risk-bg"],
+      ["caution", "caution-bg"],
     );
     for (const [text, background] of pairs) {
       const values = [

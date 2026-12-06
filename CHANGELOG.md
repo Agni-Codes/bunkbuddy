@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- Start M3 with the warm light/dark responsive shell, self-hosted fonts, sample academic screens and keyboard command palette.
-- Add persisted appearance controls, reduced-motion support, original mascot placeholders and the UI gallery while retaining the academic rules editor.
+- Start M3 with a premium cream/charcoal academic dashboard, collapsible sidebar, responsive navigation, GPA charts, subject tables and keyboard search.
+- Add persisted appearance controls, reduced-motion support, session targets and activity while retaining the Supabase academic rules editor. The owner-requested restrained visual direction supersedes the earlier mascot and pink theme.
 
 - Adopt the root `BunkBuddy_Codex_Build_Spec.md` as the canonical v2.1 specification and link it from contributor and operational documentation.
 - Record the reviewed audit corrections, provisional editable academic rules, existing milestone progress and remaining acceptance gaps.
