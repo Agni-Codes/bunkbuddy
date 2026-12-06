@@ -80,3 +80,7 @@ TODO(owner) Confirm institution attendance, marks, grade scale, credits, roundin
 ## Lighthouse
 
 CI checks accessibility, performance, LCP, layout shift, and a Lighthouse input-latency proxy, plus initial gzipped JavaScript size. Lighthouse no longer exposes a PWA category. Installation and offline behavior get browser checks in M6.
+
+## M4b P2 manual timetable
+
+See [manual-timetable.md](manual-timetable.md) for /timetable, account setup, conflict review, local database-backed browser tests and UI rollback. P2 is rebased onto main after the #13–#15 squash merges and shares M3 navigation, theme and account state. It does not apply D1 to hosted Supabase. Preserve existing Supabase settings and Vercel build configuration; allowlist trusted /timetable Auth redirects only in an approved development environment. CSV, uploads/OCR and TCS remain outside this package.

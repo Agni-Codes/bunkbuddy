@@ -6,6 +6,9 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { AccountProvider, useAccount } from "./timetable/Account";
+import { supabase } from "./lib/supabase";
 import { demoSubjects } from "./demo";
 import {
   defaultPreferences,
@@ -23,6 +26,7 @@ import {
 import { Icon, type IconName } from "./ui/Icon";
 import "./styles.css";
 
+const Timetable = lazy(() => import("./timetable/Timetable"));
 const AcademicSettings = lazy(() => import("./AcademicSettings"));
 const navigation: {
   path: string;
@@ -58,6 +62,13 @@ const navigation: {
     title: "Target planner",
     icon: "planner",
     description: "Define your next academic goal.",
+  },
+  {
+    path: "/timetable",
+    label: "Timetable",
+    title: "Your week, considered.",
+    icon: "attendance",
+    description: "A clear view of classes, changes and the time between.",
   },
   {
     path: "/settings",
@@ -234,7 +245,9 @@ function CommandPalette({ open, close }: { open: boolean; close: () => void }) {
   );
 }
 
-export function App() {
+function SharedWorkspace() {
+  const { user } = useAccount();
+  const [signOutError, setSignOutError] = useState("");
   const [preferences, setPreferences] = useState<Preferences>(() =>
     typeof window === "undefined" ? defaultPreferences : readPreferences(),
   );
@@ -247,6 +260,15 @@ export function App() {
     { id: 0, text: "Preview workspace opened", time: "Just now" },
   ]);
   const eventId = useRef(0);
+  useEffect(() => {
+    setTarget(8.5);
+    eventId.current = 0;
+    setActivity([
+      { id: 0, text: "Preview workspace opened", time: "Just now" },
+    ]);
+    setProfileOpen(false);
+    setSignOutError("");
+  }, [user?.id]);
   const location = useLocation();
   const navigate = useNavigate();
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -254,7 +276,19 @@ export function App() {
   const sidebar = useRef<HTMLElement>(null);
   const profileMenu = useRef<HTMLDivElement>(null);
   const firstRoute = useRef(true);
-  const current = navigation.find((item) => item.path === location.pathname);
+  const current = navigation.find(
+    (item) =>
+      item.path ===
+      (location.pathname === "/index.html" ? "/" : location.pathname),
+  );
+  const preview = [
+    "/",
+    "/index.html",
+    "/attendance",
+    "/marks",
+    "/planner",
+    "/dev/ui",
+  ].includes(location.pathname);
   const title =
     current?.title ??
     (location.pathname === "/dev/ui" ? "UI gallery" : "Page not found");
@@ -405,35 +439,43 @@ export function App() {
         <div className="workspace-picker">
           <span className="workspace-emblem">D</span>
           <div className="sidebar-text">
-            <strong>Demo workspace</strong>
+            <strong>
+              {user
+                ? "Personal workspace"
+                : preview
+                  ? "Demo workspace"
+                  : "BunkBuddy workspace"}
+            </strong>
             <small>Personal workspace</small>
           </div>
         </div>
         <span className="nav-caption sidebar-text">WORKSPACE</span>
         <nav aria-label="Main navigation">
-          {navigation.slice(0, 4).map((item) => (
-            <NavLink
-              title={item.label}
-              aria-label={item.label}
-              key={item.path}
-              to={item.path}
-              end
-              className={({ isActive }) =>
-                `nav-item${isActive ? " active" : ""}`
-              }
-            >
-              <Icon name={item.icon} />
-              <span className="sidebar-text">{item.label}</span>
-              {item.path === "/attendance" && (
-                <span
-                  className="nav-count sidebar-text"
-                  aria-label="1 sample subject at risk"
-                >
-                  1
-                </span>
-              )}
-            </NavLink>
-          ))}
+          {navigation
+            .filter((item) => item.path !== "/settings")
+            .map((item) => (
+              <NavLink
+                title={item.label}
+                aria-label={item.label}
+                key={item.path}
+                to={item.path}
+                end
+                className={({ isActive }) =>
+                  `nav-item${isActive ? " active" : ""}`
+                }
+              >
+                <Icon name={item.icon} />
+                <span className="sidebar-text">{item.label}</span>
+                {preview && item.path === "/attendance" && (
+                  <span
+                    className="nav-count sidebar-text"
+                    aria-label="1 sample subject at risk"
+                  >
+                    1
+                  </span>
+                )}
+              </NavLink>
+            ))}
           <div className="nav-divider" />
           <NavLink
             className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}
@@ -448,7 +490,10 @@ export function App() {
         <div className="sidebar-bottom">
           <div className="preview-note sidebar-text">
             <span className="eyebrow">PREVIEW WORKSPACE</span>
-            <p>Explore the interface with sample academic data.</p>
+            <p>
+              Overview, Attendance, Performance and Planner use sample data.
+              Timetable and academic rules use your account.
+            </p>
             <NavLink to="/settings">Manage academic rules</NavLink>
           </div>
           <button
@@ -473,7 +518,9 @@ export function App() {
           <NavLink className="sidebar-profile" to="/settings">
             <span className="avatar">DS</span>
             <div className="sidebar-text">
-              <strong>Demo student</strong>
+              <strong>
+                {user?.email ?? (preview ? "Demo student" : "Guest account")}
+              </strong>
               <small>Account settings</small>
             </div>
             <span className="sidebar-text">
@@ -533,6 +580,22 @@ export function App() {
             >
               <Icon name="settings" />
             </NavLink>
+            {user && (
+              <button
+                className="button secondary topbar-signout"
+                onClick={async () => {
+                  setSignOutError("");
+                  try {
+                    const result = await supabase?.auth.signOut();
+                    if (result?.error) setSignOutError(result.error.message);
+                  } catch {
+                    setSignOutError("Unable to sign out. Please try again.");
+                  }
+                }}
+              >
+                Sign out
+              </button>
+            )}
             <div className="profile-menu" ref={profileMenu}>
               <button
                 className="avatar"
@@ -544,8 +607,15 @@ export function App() {
               </button>
               {profileOpen && (
                 <div className="profile-popover">
-                  <strong>Demo student</strong>
-                  <p>Preview workspace · not an account profile</p>
+                  <strong>
+                    {user?.email ??
+                      (preview ? "Demo student" : "Guest account")}
+                  </strong>
+                  <p>
+                    {user
+                      ? "Your private BunkBuddy account"
+                      : "Preview workspace · not an account profile"}
+                  </p>
                   <NavLink to="/settings" onClick={() => setProfileOpen(false)}>
                     Sign in & account settings
                   </NavLink>
@@ -559,6 +629,7 @@ export function App() {
           id="main-content"
           inert={mobileOpen || undefined}
         >
+          {signOutError && <p role="alert">{signOutError}</p>}
           <div className="page-heading">
             <div>
               <span className="eyebrow">YOUR WORKSPACE, IN FOCUS</span>
@@ -570,86 +641,134 @@ export function App() {
             <div className="page-heading-actions">
               <span className="semester-label">
                 <Icon name="attendance" />
-                Demo semester
+                {preview ? "Demo semester" : "Private workspace"}
               </span>
               <NavLink
                 className="button primary"
-                to={location.pathname === "/settings" ? "/" : "/planner"}
+                to={
+                  ["/settings", "/timetable"].includes(location.pathname)
+                    ? "/"
+                    : "/planner"
+                }
               >
-                {location.pathname === "/settings"
+                {["/settings", "/timetable"].includes(location.pathname)
                   ? "Back to overview"
                   : "Set target"}
               </NavLink>
             </div>
           </div>
-          <div className="demo-notice">
-            <Icon name="book" />
-            <p>
-              You’re exploring sample data.{" "}
-              <NavLink to="/settings">
-                Your saved academic rules are available in Settings.
-              </NavLink>
-            </p>
-            <span className="neutral-badge">Preview</span>
-          </div>
-          <Routes>
-            <Route
-              path="/"
-              element={
-                <Dashboard
-                  target={target}
-                  onEditTarget={() => navigate("/planner")}
-                  activity={activity}
-                />
-              }
-            />
-            <Route path="/attendance" element={<AttendanceScreen />} />
-            <Route path="/marks" element={<MarksScreen target={target} />} />
-            <Route
-              path="/planner"
-              element={
-                <TargetEditor
-                  target={target}
-                  onSave={(value) => {
-                    setTarget(value);
-                    record(`Session target set to ${value.toFixed(2)}`);
-                  }}
-                />
-              }
-            />
-            <Route
-              path="/settings"
-              element={
-                <Settings
-                  preferences={preferences}
-                  update={updatePreferences}
-                />
-              }
-            />
-            <Route path="/dev/ui" element={<Gallery />} />
-            <Route
-              path="*"
-              element={
-                <section className="panel empty-state">
-                  <h2>This page could not be found.</h2>
-                  <NavLink className="button secondary" to="/">
-                    Return to overview
-                  </NavLink>
-                </section>
-              }
-            />
-          </Routes>
+          {preview && (
+            <div className="demo-notice">
+              <Icon name="book" />
+              <p>
+                You’re exploring sample data.{" "}
+                <NavLink to="/settings">
+                  Your saved academic rules are available in Settings.
+                </NavLink>
+              </p>
+              <span className="neutral-badge">Preview</span>
+            </div>
+          )}
+          <Suspense
+            key={location.pathname}
+            fallback={<p role="status">Loading workspace…</p>}
+          >
+            <Routes>
+              <Route path="/timetable" element={<Timetable />} />
+              <Route
+                path="/index.html"
+                element={
+                  <Dashboard
+                    target={target}
+                    onEditTarget={() => navigate("/planner")}
+                    activity={activity}
+                  />
+                }
+              />
+              <Route
+                path="/"
+                element={
+                  <Dashboard
+                    target={target}
+                    onEditTarget={() => navigate("/planner")}
+                    activity={activity}
+                  />
+                }
+              />
+              <Route path="/attendance" element={<AttendanceScreen />} />
+              <Route path="/marks" element={<MarksScreen target={target} />} />
+              <Route
+                path="/planner"
+                element={
+                  <TargetEditor
+                    target={target}
+                    onSave={(value) => {
+                      setTarget(value);
+                      record(`Session target set to ${value.toFixed(2)}`);
+                    }}
+                  />
+                }
+              />
+              <Route
+                path="/settings"
+                element={
+                  <Settings
+                    preferences={preferences}
+                    update={updatePreferences}
+                  />
+                }
+              />
+              <Route path="/dev/ui" element={<Gallery />} />
+              <Route
+                path="*"
+                element={
+                  <section className="panel empty-state">
+                    <h2>This page could not be found.</h2>
+                    <NavLink className="button secondary" to="/">
+                      Return to overview
+                    </NavLink>
+                  </section>
+                }
+              />
+            </Routes>
+          </Suspense>
           <footer className="page-footer">
             <span>
               BunkBuddy <span className="footer-separator">/</span> Academic
               workspace
             </span>
-            <span>Sample data · Rules remain provisional</span>
+            <span>
+              {preview
+                ? "Sample data · Rules remain provisional"
+                : "Private workspace · Rules remain provisional"}
+            </span>
           </footer>
           {storageMessage && <p role="status">{storageMessage}</p>}
         </main>
       </div>
       <CommandPalette open={searching} close={() => setSearching(false)} />
     </div>
+  );
+}
+
+export function App() {
+  const [cache] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            retry: false,
+            staleTime: 10_000,
+            refetchOnWindowFocus: true,
+          },
+        },
+      }),
+  );
+  return (
+    <QueryClientProvider client={cache}>
+      <AccountProvider>
+        <SharedWorkspace />
+      </AccountProvider>
+    </QueryClientProvider>
   );
 }
