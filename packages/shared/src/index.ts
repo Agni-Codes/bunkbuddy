@@ -172,3 +172,4 @@ export const normalizedSnapshotSchema = z
     results: z.array(gradeResultSchema),
   })
   .strict();
+export * from "./timetable";
