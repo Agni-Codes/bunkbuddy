@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- Start M3 with the warm light/dark responsive shell, self-hosted fonts, sample academic screens and keyboard command palette.
-- Add persisted appearance controls, reduced-motion support, original mascot placeholders and the UI gallery while retaining the academic rules editor.
+- Start M3 with a premium cream/charcoal academic dashboard, collapsible sidebar, responsive navigation, GPA charts, subject tables and keyboard search.
+- Add persisted appearance controls, reduced-motion support, session targets and activity while retaining the Supabase academic rules editor. The owner-requested restrained visual direction supersedes the earlier mascot and pink theme.
 
 - Reconcile M2 with the merged M1 baseline while preserving academic rules, editable settings, database tests and core coverage enforcement.
 

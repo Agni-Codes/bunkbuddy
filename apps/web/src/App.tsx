@@ -1,11 +1,4 @@
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-} from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   NavLink,
   Route,
@@ -13,285 +6,67 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
-import {
-  demoGpa,
-  demoMarks,
-  demoOverall,
-  demoSubjects,
-  percent,
-  number,
-} from "./demo";
+import { demoSubjects } from "./demo";
 import {
   defaultPreferences,
   readPreferences,
   type Preferences,
 } from "./preferences";
+import {
+  AttendanceScreen,
+  Dashboard,
+  Gallery,
+  MarksScreen,
+  TargetEditor,
+  type Activity,
+} from "./screens/AcademicScreens";
 import { Icon, type IconName } from "./ui/Icon";
-import { Mascot, type MascotState } from "./ui/Mascot";
 import "./styles.css";
 
 const AcademicSettings = lazy(() => import("./AcademicSettings"));
-const navigation: { path: string; label: string; icon: IconName }[] = [
-  { path: "/", label: "Home", icon: "home" },
-  { path: "/attendance", label: "Attendance", icon: "attendance" },
-  { path: "/marks", label: "Marks", icon: "marks" },
-  { path: "/planner", label: "Planner", icon: "planner" },
-  { path: "/settings", label: "Settings", icon: "settings" },
+const navigation: {
+  path: string;
+  label: string;
+  title: string;
+  icon: IconName;
+  description: string;
+}[] = [
+  {
+    path: "/",
+    label: "Overview",
+    title: "Academic overview",
+    icon: "home",
+    description: "A clear view of your semester, all in one place.",
+  },
+  {
+    path: "/attendance",
+    label: "Attendance",
+    title: "Attendance",
+    icon: "attendance",
+    description: "Understand your attendance. Plan your next class.",
+  },
+  {
+    path: "/marks",
+    label: "Performance",
+    title: "Academic performance",
+    icon: "marks",
+    description: "Assessment results, grade points and semester progress.",
+  },
+  {
+    path: "/planner",
+    label: "Planner",
+    title: "Target planner",
+    icon: "planner",
+    description: "Define your next academic goal.",
+  },
+  {
+    path: "/settings",
+    label: "Settings",
+    title: "Settings",
+    icon: "settings",
+    description: "Your workspace, preferences and academic configuration.",
+  },
 ];
-
-function SubjectRows() {
-  return (
-    <div className="subject-list">
-      {demoSubjects.map((subject) => (
-        <div className="subject-row" key={subject.code}>
-          <span className={`subject-icon ${subject.tone}`}>{subject.code}</span>
-          <div className="subject-name">
-            <strong>{subject.name}</strong>
-            <small>
-              {subject.attended} of {subject.held} classes attended
-            </small>
-          </div>
-          <div className="subject-result">
-            <strong>{percent.format(subject.percentage!)}</strong>
-            <span className={`status ${subject.tone}`}>
-              <Icon name={subject.status === "Safe" ? "check" : "warning"} />
-              {subject.status}
-            </span>
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function AttendanceCard() {
-  return (
-    <article className="panel attendance-card">
-      <div className="card-top">
-        <span className="eyebrow">01 / ATTENDANCE</span>
-        <span className="status mint">
-          <Icon name="check" />
-          Overall safe
-        </span>
-      </div>
-      <div className="attendance-content">
-        <div
-          className="attendance-ring"
-          style={
-            {
-              "--progress": percent.format(demoOverall.percentage!),
-            } as CSSProperties
-          }
-        >
-          <div>
-            <strong>{percent.format(demoOverall.percentage!)}</strong>
-            <span>overall attendance</span>
-          </div>
-        </div>
-        <div className="attendance-detail">
-          <h3>A little room to breathe.</h3>
-          <p>
-            The sample overall requirement is 75%. Check individual subjects
-            before planning a leave.
-          </p>
-          <NavLink className="text-link" to="/attendance">
-            View all subjects
-          </NavLink>
-        </div>
-      </div>
-      <div className="card-footer">
-        <Icon name="warning" />
-        <span>
-          Physics needs attention. Overall attendance can hide a subject at
-          risk.
-        </span>
-      </div>
-    </article>
-  );
-}
-
-function MarksCard() {
-  return (
-    <article className="panel marks-card">
-      <div className="card-top">
-        <span className="eyebrow">02 / MARKS</span>
-        <span className="pill lavender">Theory sample</span>
-      </div>
-      <h3>Every mark adds up.</h3>
-      <p>Engineering Physics</p>
-      <div className="marks-figure">
-        <strong>
-          {demoMarks.earned}
-          <span>/ 100</span>
-        </strong>
-        <span className="muted">secured so far</span>
-      </div>
-      <div
-        className="marks-bar"
-        role="img"
-        aria-label={`${number.format(demoMarks.earned)} earned, ${number.format(demoMarks.lost)} lost, ${number.format(demoMarks.available)} still available`}
-      >
-        <span className="mint" style={{ width: `${demoMarks.earned}%` }} />
-        <span className="coral" style={{ width: `${demoMarks.lost}%` }} />
-        <span
-          className="available"
-          style={{ width: `${demoMarks.available}%` }}
-        />
-      </div>
-      <div className="legend">
-        <span>
-          <i className="mint" />
-          Earned {demoMarks.earned}
-        </span>
-        <span>
-          <i className="coral" />
-          Lost {number.format(demoMarks.lost)}
-        </span>
-        <span>
-          <i className="available" />
-          Available {demoMarks.available}
-        </span>
-      </div>
-      <NavLink className="text-link" to="/marks">
-        Explore marks
-      </NavLink>
-    </article>
-  );
-}
-
-function Home({ anime }: { anime: Preferences["anime"] }) {
-  return (
-    <>
-      <section className="hero">
-        <div>
-          <span className="eyebrow">A LITTLE PLANNING GOES A LONG WAY</span>
-          <h2>
-            Your semester,
-            <br />
-            <em>at a glance.</em>
-          </h2>
-          <p>
-            Attendance, marks, and your next academic goal.
-            <br className="desktop-break" /> A calmer place to keep track of it
-            all.
-          </p>
-          <NavLink className="button primary" to="/attendance">
-            <Icon name="attendance" />
-            Check attendance
-          </NavLink>
-        </div>
-        {anime !== "off" && (
-          <div className="hero-art">
-            <span className="orbit orbit-one" />
-            <span className="orbit orbit-two" />
-            <Mascot />
-            <span className="art-note">One class at a time.</span>
-          </div>
-        )}
-      </section>
-      <section className="stat-strip" aria-label="Sample semester statistics">
-        <div>
-          <span>
-            <Icon name="attendance" />
-            Overall attendance
-          </span>
-          <strong>{percent.format(demoOverall.percentage!)}</strong>
-          <small>121 of 152 classes</small>
-        </div>
-        <div>
-          <span>
-            <Icon name="sparkles" />
-            Safe leaves, overall
-          </span>
-          <strong>
-            {demoOverall.safeLeaves}
-            <small> classes</small>
-          </strong>
-          <small>Subject requirements still apply</small>
-        </div>
-        <div>
-          <span>
-            <Icon name="planner" />
-            Current SGPA
-          </span>
-          <strong>
-            {demoGpa?.toFixed(2)}
-            <small> / 10</small>
-          </strong>
-          <small>
-            Sample target <b>8.50</b>
-          </small>
-        </div>
-      </section>
-      <div className="section-heading">
-        <h2>The bigger picture</h2>
-        <span className="muted">Small steps, steady progress</span>
-      </div>
-      <div className="card-grid">
-        <AttendanceCard />
-        <MarksCard />
-      </div>
-      <div className="lower-grid">
-        <article className="panel focus-card">
-          <div className="card-top">
-            <span className="eyebrow">YOUR FOCUS LIST</span>
-            <span className="pill butter">Sample priorities</span>
-          </div>
-          <h3>Start with what needs you.</h3>
-          <div className="focus-row">
-            <span className="focus-number">01</span>
-            <div>
-              <strong>Engineering Physics</strong>
-              <p>
-                Attend {demoSubjects[0].classesToAttend} consecutive classes to
-                recover to 75%.
-              </p>
-            </div>
-            <span className="status coral">
-              <Icon name="warning" />
-              At risk
-            </span>
-          </div>
-          <div className="focus-row">
-            <span className="focus-number">02</span>
-            <div>
-              <strong>Applied Mathematics</strong>
-              <p>Exactly at the sample requirement. Keep your next class.</p>
-            </div>
-            <span className="status butter">
-              <Icon name="clock" />
-              Borderline
-            </span>
-          </div>
-        </article>
-        <article className="panel planner-teaser">
-          <span className="eyebrow">03 / PLANNER</span>
-          <div className="target-art">
-            <Icon name="planner" />
-          </div>
-          <h3>A goal worth showing up for.</h3>
-          <p>Explore your semester target in the planner preview.</p>
-          <NavLink className="button secondary" to="/planner">
-            Open planner
-          </NavLink>
-        </article>
-      </div>
-      <section className="import-panel">
-        <span className="import-icon">
-          <Icon name="upload" />
-        </span>
-        <div>
-          <h3>Your semester starts with your data.</h3>
-          <p>
-            CSV and backup import are coming soon. Your academic rules stay
-            editable in Settings.
-          </p>
-        </div>
-        <span className="pill">Import preview</span>
-      </section>
-    </>
-  );
-}
 
 function Settings({
   preferences,
@@ -302,125 +77,84 @@ function Settings({
 }) {
   const [editing, setEditing] = useState(false);
   return (
-    <>
+    <div className="settings-stack">
       <section className="panel settings-panel">
-        <span className="eyebrow">MAKE YOURSELF AT HOME</span>
-        <h2>A little more you.</h2>
-        <p>
-          Appearance preferences stay on this device. Academic rules use the
-          existing account-saving flow.
-        </p>
-        <div className="preference-grid">
-          <label>
-            <span id="theme-label">Theme</span>
-            <select
-              aria-labelledby="theme-label"
-              value={preferences.theme}
-              onChange={(e) =>
-                update({
-                  ...preferences,
-                  theme: e.target.value as Preferences["theme"],
-                })
-              }
-            >
-              <option value="light">Warm light</option>
-              <option value="dark">Matcha night</option>
-            </select>
-          </label>
-          <label>
-            <span id="animation-label">Animation</span>
-            <select
-              aria-labelledby="animation-label"
-              value={preferences.animation}
-              onChange={(e) =>
-                update({
-                  ...preferences,
-                  animation: e.target.value as Preferences["animation"],
-                })
-              }
-            >
-              <option value="full">Full</option>
-              <option value="reduced">Reduced</option>
-              <option value="off">Off</option>
-            </select>
-          </label>
-          <label>
-            <span id="anime-label">Anime layer</span>
-            <select
-              aria-labelledby="anime-label"
-              value={preferences.anime}
-              onChange={(e) =>
-                update({
-                  ...preferences,
-                  anime: e.target.value as Preferences["anime"],
-                })
-              }
-            >
-              <option value="light">Light</option>
-              <option value="full">Full</option>
-              <option value="off">Off</option>
-            </select>
-          </label>
+        <div className="settings-heading">
+          <h2>Appearance</h2>
+          <p>Customize this workspace. Preferences are saved on this device.</p>
         </div>
-        <p className="muted">
-          Your system’s reduced-motion preference takes priority. Full anime
-          adds decorative Japanese labels; Light keeps the mascot and status
-          words.
-        </p>
+        <div className="setting-row">
+          <div>
+            <label htmlFor="theme">Theme</label>
+            <p>Choose a comfortable environment for your work.</p>
+          </div>
+          <select
+            id="theme"
+            value={preferences.theme}
+            onChange={(event) =>
+              update({
+                ...preferences,
+                theme: event.target.value as Preferences["theme"],
+              })
+            }
+          >
+            <option value="light">Light · Warm cream</option>
+            <option value="dark">Dark · Charcoal</option>
+          </select>
+        </div>
+        <div className="setting-row">
+          <div>
+            <label htmlFor="animation">Animation</label>
+            <p>System reduced-motion preferences always take priority.</p>
+          </div>
+          <select
+            id="animation"
+            value={preferences.animation}
+            onChange={(event) =>
+              update({
+                ...preferences,
+                animation: event.target.value as Preferences["animation"],
+              })
+            }
+          >
+            <option value="full">Full</option>
+            <option value="reduced">Reduced</option>
+            <option value="off">Off</option>
+          </select>
+        </div>
       </section>
-      <section className="panel settings-panel">
-        <span className="eyebrow">YOUR ACADEMIC CONFIGURATION</span>
-        <h2>Rules that can change with you.</h2>
-        <p>
-          The initial university rules remain user-provided and provisional.
-        </p>
-        <button
-          className="button primary"
-          onClick={() => setEditing(!editing)}
-          aria-expanded={editing}
-        >
-          Academic rules
-        </button>
+      <section className="panel settings-panel" id="academic-rules">
+        <div className="settings-heading">
+          <span className="neutral-badge">Personal configuration</span>
+          <h2>Academic rules</h2>
+          <p>
+            Assessment weights, grade boundaries, credits and rounding remain
+            editable. Initial university rules are user-provided and
+            provisional.
+          </p>
+        </div>
+        <div className="setting-row">
+          <div>
+            <h3>Personal rule overrides</h3>
+            <p>
+              Validate your configuration or sign in to save it with Supabase.
+            </p>
+          </div>
+          <button
+            className="button secondary"
+            aria-expanded={editing}
+            onClick={() => setEditing(!editing)}
+          >
+            Academic rules
+          </button>
+        </div>
         {editing && (
           <Suspense fallback={<p>Loading rules…</p>}>
             <AcademicSettings />
           </Suspense>
         )}
       </section>
-    </>
-  );
-}
-
-function Gallery() {
-  return (
-    <section className="panel settings-panel">
-      <h2>UI gallery</h2>
-      <p>Original mascot placeholders and status treatments.</p>
-      <div className="mascot-gallery">
-        {(["calm", "smug", "nervous", "panic", "cheer"] as MascotState[]).map(
-          (state) => (
-            <figure key={state}>
-              <Mascot state={state} />
-              <figcaption>{state}</figcaption>
-            </figure>
-          ),
-        )}
-      </div>
-      <div className="legend">
-        <span className="status mint">
-          <Icon name="check" />
-          Safe
-        </span>
-        <span className="status butter">
-          <Icon name="clock" />
-          Borderline
-        </span>
-        <span className="status coral">
-          <Icon name="warning" />
-          At risk
-        </span>
-      </div>
-    </section>
+    </div>
   );
 }
 
@@ -429,46 +163,52 @@ function CommandPalette({ open, close }: { open: boolean; close: () => void }) {
   const [query, setQuery] = useState("");
   const navigate = useNavigate();
   const options = [
-    ...navigation.map((item) => ({ label: item.label, path: item.path })),
+    ...navigation.map((item) => ({
+      label: item.label,
+      path: item.path,
+      icon: item.icon,
+    })),
     ...demoSubjects.map((subject) => ({
       label: subject.name,
       path: "/attendance",
+      icon: "attendance" as IconName,
     })),
-    { label: "Set target SGPA", path: "/planner" },
-    { label: "Can I bunk today?", path: "/attendance" },
   ].filter((item) => item.label.toLowerCase().includes(query.toLowerCase()));
   useEffect(() => {
-    const element = dialog.current;
     if (open) {
       setQuery("");
-      element?.showModal();
-    } else element?.close();
+      dialog.current?.showModal();
+    } else dialog.current?.close();
   }, [open]);
   return (
     <dialog
-      className="command-dialog"
       ref={dialog}
+      className="command-dialog"
+      aria-labelledby="command-title"
       onCancel={close}
       onClose={close}
-      aria-labelledby="command-title"
       onClick={(event) => {
         if (event.target === dialog.current) close();
       }}
     >
       <div className="command-header">
-        <h2 id="command-title">Where would you like to go?</h2>
-        <button aria-label="Close search" onClick={close}>
+        <h2 id="command-title">Search workspace</h2>
+        <button
+          className="icon-button"
+          onClick={close}
+          aria-label="Close search"
+        >
           <Icon name="close" />
         </button>
       </div>
       <label className="search-field">
         <Icon name="search" />
         <input
+          autoFocus
           aria-label="Search pages and subjects"
-          placeholder="Search pages and subjects…"
+          placeholder="Search pages or subjects…"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          autoFocus
         />
       </label>
       <div className="command-results">
@@ -480,13 +220,16 @@ function CommandPalette({ open, close }: { open: boolean; close: () => void }) {
               close();
             }}
           >
+            <Icon name={option.icon} />
             <span>{option.label}</span>
-            <span aria-hidden="true">↵</span>
+            <Icon name="chevron" />
           </button>
         ))}
-        {options.length === 0 && <p>No matching pages or subjects.</p>}
+        {!options.length && <p>No matching pages or subjects.</p>}
       </div>
-      <small>Tab to browse · Enter to open · Esc to close</small>
+      <footer>
+        Tab to browse <span>Enter to open · Esc to close</span>
+      </footer>
     </dialog>
   );
 }
@@ -496,13 +239,44 @@ export function App() {
     typeof window === "undefined" ? defaultPreferences : readPreferences(),
   );
   const [searching, setSearching] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [storageMessage, setStorageMessage] = useState("");
+  const [target, setTarget] = useState(8.5);
+  const [activity, setActivity] = useState<Activity[]>([
+    { id: 0, text: "Preview workspace opened", time: "Just now" },
+  ]);
+  const eventId = useRef(0);
   const location = useLocation();
+  const navigate = useNavigate();
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const mobileToggle = useRef<HTMLButtonElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
+  const profileMenu = useRef<HTMLDivElement>(null);
   const firstRoute = useRef(true);
+  const current = navigation.find((item) => item.path === location.pathname);
   const title =
-    navigation.find((item) => item.path === location.pathname)?.label ??
+    current?.title ??
     (location.pathname === "/dev/ui" ? "UI gallery" : "Page not found");
+  function record(text: string) {
+    setActivity((events) =>
+      [
+        {
+          id: ++eventId.current,
+          text,
+          time: new Date().toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+        },
+        ...events,
+      ].slice(0, 8),
+    );
+  }
+  function updatePreferences(next: Preferences) {
+    setPreferences(next);
+    record("Workspace appearance updated");
+  }
   useEffect(() => {
     document.documentElement.dataset.theme = preferences.theme;
     document.documentElement.dataset.animation = preferences.animation;
@@ -519,7 +293,17 @@ export function App() {
     const listener = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
+        setMobileOpen(false);
+        setProfileOpen(false);
         setSearching((value) => !value);
+      }
+      if (event.key === "Escape") {
+        if (profileMenu.current?.contains(document.activeElement))
+          profileMenu.current
+            .querySelector<HTMLButtonElement>("button")
+            ?.focus();
+        setMobileOpen(false);
+        setProfileOpen(false);
       }
     };
     window.addEventListener("keydown", listener);
@@ -528,44 +312,121 @@ export function App() {
   useEffect(() => {
     if (firstRoute.current) firstRoute.current = false;
     else titleRef.current?.focus();
+    setMobileOpen(false);
+    setProfileOpen(false);
     window.scrollTo(0, 0);
   }, [location.pathname]);
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    sidebar.current?.querySelector<HTMLAnchorElement>("a")?.focus();
+    function trap(event: KeyboardEvent) {
+      if (event.key !== "Tab" || !sidebar.current) return;
+      const controls = Array.from(
+        sidebar.current.querySelectorAll<HTMLElement>("a, button"),
+      );
+      const first = controls[0],
+        last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+    document.addEventListener("keydown", trap);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", trap);
+      if (sidebar.current?.contains(document.activeElement))
+        mobileToggle.current?.focus();
+    };
+  }, [mobileOpen]);
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 761px)");
+    const closeMobile = () => {
+      if (desktop.matches) setMobileOpen(false);
+    };
+    desktop.addEventListener("change", closeMobile);
+    return () => desktop.removeEventListener("change", closeMobile);
+  }, []);
+  useEffect(() => {
+    if (!profileOpen) return;
+    function outside(event: PointerEvent) {
+      if (!profileMenu.current?.contains(event.target as Node))
+        setProfileOpen(false);
+    }
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [profileOpen]);
   return (
-    <div className="app-shell" data-anime={preferences.anime}>
+    <div
+      className={`app-shell${preferences.sidebarCollapsed ? " sidebar-collapsed" : ""}${mobileOpen ? " mobile-open" : ""}`}
+    >
       <a className="skip-link" href="#main-content">
         Skip to content
       </a>
-      <aside className="sidebar">
-        <NavLink className="brand" to="/">
-          <span className="brand-flower">✿</span>
-          <span>
-            BunkBuddy<span className="brand-subtitle">A little balance.</span>
-          </span>
-        </NavLink>
-        <span className="nav-caption">YOUR SPACE</span>
+      {mobileOpen && (
+        <button
+          className="nav-overlay"
+          aria-label="Close navigation"
+          tabIndex={-1}
+          onClick={() => setMobileOpen(false)}
+        />
+      )}
+      <aside
+        className="sidebar"
+        id="workspace-navigation"
+        ref={sidebar}
+        aria-label="Workspace sidebar"
+        role={mobileOpen ? "dialog" : undefined}
+        aria-modal={mobileOpen || undefined}
+      >
+        <div className="brand-row">
+          <NavLink className="brand" to="/" aria-label="BunkBuddy overview">
+            <span className="brand-mark">
+              <Icon name="book" />
+            </span>
+            <span className="sidebar-text">
+              BunkBuddy
+              <span className="brand-subtitle">ACADEMIC WORKSPACE</span>
+            </span>
+          </NavLink>
+          <button
+            className="icon-button mobile-close"
+            aria-label="Close navigation"
+            onClick={() => setMobileOpen(false)}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+        <div className="workspace-picker">
+          <span className="workspace-emblem">D</span>
+          <div className="sidebar-text">
+            <strong>Demo workspace</strong>
+            <small>Personal workspace</small>
+          </div>
+        </div>
+        <span className="nav-caption sidebar-text">WORKSPACE</span>
         <nav aria-label="Main navigation">
-          {navigation.map((item) => (
+          {navigation.slice(0, 4).map((item) => (
             <NavLink
+              title={item.label}
               aria-label={item.label}
-              aria-describedby={
-                item.path === "/attendance" ? "sample-risk-count" : undefined
-              }
               key={item.path}
               to={item.path}
               end
               className={({ isActive }) =>
-                isActive ? "nav-item active" : "nav-item"
+                `nav-item${isActive ? " active" : ""}`
               }
             >
               <Icon name={item.icon} />
-              <span className="desktop-nav-label">{item.label}</span>
-              <span className="mobile-nav-label">
-                {item.label === "Settings" ? "Me" : item.label}
-              </span>
+              <span className="sidebar-text">{item.label}</span>
               {item.path === "/attendance" && (
                 <span
-                  className="nav-badge"
-                  id="sample-risk-count"
+                  className="nav-count sidebar-text"
                   aria-label="1 sample subject at risk"
                 >
                   1
@@ -573,139 +434,206 @@ export function App() {
               )}
             </NavLink>
           ))}
+          <div className="nav-divider" />
+          <NavLink
+            className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}
+            to="/settings"
+            title="Settings"
+            aria-label="Settings"
+          >
+            <Icon name="settings" />
+            <span className="sidebar-text">Settings</span>
+          </NavLink>
         </nav>
-        <div className="sidebar-note">
-          <Icon name="sparkles" />
-          <strong>Progress, at your pace.</strong>
-          <p>
-            One class. One goal.
-            <br />
-            One semester at a time.
-          </p>
-        </div>
-        <div className="profile">
-          <span className="avatar">D</span>
-          <div>
-            <strong>Demo student</strong>
-            <small>Explore your space</small>
+        <div className="sidebar-bottom">
+          <div className="preview-note sidebar-text">
+            <span className="eyebrow">PREVIEW WORKSPACE</span>
+            <p>Explore the interface with sample academic data.</p>
+            <NavLink to="/settings">Manage academic rules</NavLink>
           </div>
+          <button
+            className="collapse-button"
+            aria-label={
+              preferences.sidebarCollapsed
+                ? "Expand sidebar"
+                : "Collapse sidebar"
+            }
+            aria-expanded={!preferences.sidebarCollapsed}
+            onClick={() =>
+              updatePreferences({
+                ...preferences,
+                sidebarCollapsed: !preferences.sidebarCollapsed,
+              })
+            }
+          >
+            <Icon name="panel" />
+            <span className="sidebar-text">Collapse sidebar</span>
+            <kbd className="sidebar-text">‹</kbd>
+          </button>
+          <NavLink className="sidebar-profile" to="/settings">
+            <span className="avatar">DS</span>
+            <div className="sidebar-text">
+              <strong>Demo student</strong>
+              <small>Account settings</small>
+            </div>
+            <span className="sidebar-text">
+              <Icon name="settings" />
+            </span>
+          </NavLink>
         </div>
       </aside>
       <div className="workspace">
         <header className="topbar">
-          <h1 ref={titleRef} tabIndex={-1}>
-            {title}
-          </h1>
-          <div className="topbar-actions">
-            <span className="pill demo-pill">
-              <span className="status-dot" />
-              Demo semester
-            </span>
+          <div className="breadcrumbs">
             <button
-              className="search-button"
+              className="icon-button mobile-menu"
+              ref={mobileToggle}
+              aria-label="Open navigation"
+              aria-expanded={mobileOpen}
+              aria-controls="workspace-navigation"
+              onClick={() => setMobileOpen(true)}
+            >
+              <Icon name="menu" />
+            </button>
+            <span className="breadcrumb-workspace">Workspace</span>
+            <Icon name="chevron" />
+            <span>{current?.label ?? title}</span>
+          </div>
+          <div className="topbar-actions">
+            <button
+              className="global-search"
               onClick={() => setSearching(true)}
               aria-label="Search pages and subjects"
             >
               <Icon name="search" />
-              <span>Find anything</span>
+              <span>Search anything…</span>
               <kbd>Ctrl K</kbd>
             </button>
+            <span className="topbar-divider" />
+            <button
+              className="icon-button"
+              aria-label={
+                preferences.theme === "light"
+                  ? "Switch to dark theme"
+                  : "Switch to light theme"
+              }
+              onClick={() =>
+                updatePreferences({
+                  ...preferences,
+                  theme: preferences.theme === "light" ? "dark" : "light",
+                })
+              }
+            >
+              <Icon name={preferences.theme === "light" ? "moon" : "sun"} />
+            </button>
             <NavLink
-              className="avatar"
+              className="icon-button topbar-settings"
               to="/settings"
               aria-label="Open settings"
             >
-              D
+              <Icon name="settings" />
             </NavLink>
+            <div className="profile-menu" ref={profileMenu}>
+              <button
+                className="avatar"
+                aria-label="Open profile"
+                aria-expanded={profileOpen}
+                onClick={() => setProfileOpen(!profileOpen)}
+              >
+                DS
+              </button>
+              {profileOpen && (
+                <div className="profile-popover">
+                  <strong>Demo student</strong>
+                  <p>Preview workspace · not an account profile</p>
+                  <NavLink to="/settings" onClick={() => setProfileOpen(false)}>
+                    Sign in & account settings
+                  </NavLink>
+                </div>
+              )}
+            </div>
           </div>
         </header>
-        <main id="main-content" className="main-content">
-          <div className="demo-notice">
-            <Icon name="sparkles" />
-            <span>
-              You’re exploring sample data. Your saved academic rules are
-              available in Settings.
-            </span>
-          </div>
-          {preferences.anime === "full" &&
-            location.pathname === "/attendance" && (
-              <span className="japanese-label">
-                <span lang="ja">出席</span> · Attendance
+        <main
+          className="main-content"
+          id="main-content"
+          inert={mobileOpen || undefined}
+        >
+          <div className="page-heading">
+            <div>
+              <span className="eyebrow">YOUR WORKSPACE, IN FOCUS</span>
+              <h1 ref={titleRef} tabIndex={-1}>
+                {title}
+              </h1>
+              <p>{current?.description}</p>
+            </div>
+            <div className="page-heading-actions">
+              <span className="semester-label">
+                <Icon name="attendance" />
+                Demo semester
               </span>
-            )}
+              <NavLink
+                className="button primary"
+                to={location.pathname === "/settings" ? "/" : "/planner"}
+              >
+                {location.pathname === "/settings"
+                  ? "Back to overview"
+                  : "Set target"}
+              </NavLink>
+            </div>
+          </div>
+          <div className="demo-notice">
+            <Icon name="book" />
+            <p>
+              You’re exploring sample data.{" "}
+              <NavLink to="/settings">
+                Your saved academic rules are available in Settings.
+              </NavLink>
+            </p>
+            <span className="neutral-badge">Preview</span>
+          </div>
           <Routes>
-            <Route path="/" element={<Home anime={preferences.anime} />} />
             <Route
-              path="/attendance"
+              path="/"
               element={
-                <>
-                  <div className="section-heading">
-                    <h2>Every class counts.</h2>
-                    <span className="pill">Sample requirement · 75%</span>
-                  </div>
-                  <AttendanceCard />
-                  <section className="panel subject-panel">
-                    <h2>Your subjects</h2>
-                    <SubjectRows />
-                  </section>
-                </>
+                <Dashboard
+                  target={target}
+                  onEditTarget={() => navigate("/planner")}
+                  activity={activity}
+                />
               }
             />
-            <Route
-              path="/marks"
-              element={
-                <>
-                  <div className="section-heading">
-                    <h2>Your work, coming together.</h2>
-                    <span className="pill">Sample marks</span>
-                  </div>
-                  <MarksCard />
-                  <section className="panel settings-panel">
-                    <h3>Pending means there’s more to come.</h3>
-                    <p>
-                      The end-semester score is unpublished in this example. Its
-                      marks remain available.
-                    </p>
-                    <NavLink className="button secondary" to="/settings">
-                      Edit academic rules
-                    </NavLink>
-                  </section>
-                </>
-              }
-            />
+            <Route path="/attendance" element={<AttendanceScreen />} />
+            <Route path="/marks" element={<MarksScreen target={target} />} />
             <Route
               path="/planner"
               element={
-                <section className="panel settings-panel">
-                  <span className="eyebrow">PLANNER PREVIEW</span>
-                  <h2>Aim for your next milestone.</h2>
-                  <div className="planner-value">
-                    8.50 <span>target SGPA</span>
-                  </div>
-                  <p>
-                    Sample current SGPA {demoGpa?.toFixed(2)}. The interactive
-                    target planner and predictions are coming soon.
-                  </p>
-                  <NavLink className="button secondary" to="/marks">
-                    Review sample marks
-                  </NavLink>
-                </section>
+                <TargetEditor
+                  target={target}
+                  onSave={(value) => {
+                    setTarget(value);
+                    record(`Session target set to ${value.toFixed(2)}`);
+                  }}
+                />
               }
             />
             <Route
               path="/settings"
               element={
-                <Settings preferences={preferences} update={setPreferences} />
+                <Settings
+                  preferences={preferences}
+                  update={updatePreferences}
+                />
               }
             />
             <Route path="/dev/ui" element={<Gallery />} />
             <Route
               path="*"
               element={
-                <section className="panel settings-panel">
-                  <h2>That page isn’t here.</h2>
-                  <NavLink className="button primary" to="/">
-                    Back to Home
+                <section className="panel empty-state">
+                  <h2>This page could not be found.</h2>
+                  <NavLink className="button secondary" to="/">
+                    Return to overview
                   </NavLink>
                 </section>
               }
@@ -713,10 +641,10 @@ export function App() {
           </Routes>
           <footer className="page-footer">
             <span>
-              BunkBuddy <span aria-hidden="true">✿</span> A little balance for
-              student life.
+              BunkBuddy <span className="footer-separator">/</span> Academic
+              workspace
             </span>
-            <span>Sample data · Personal rules stay editable</span>
+            <span>Sample data · Rules remain provisional</span>
           </footer>
           {storageMessage && <p role="status">{storageMessage}</p>}
         </main>
