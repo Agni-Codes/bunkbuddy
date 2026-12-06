@@ -135,7 +135,7 @@ export default function AcademicSettings() {
   }
 
   return (
-    <section aria-labelledby="rules-heading" style={{ maxWidth: 900 }}>
+    <section aria-labelledby="rules-heading" className="academic-editor">
       <h2 id="rules-heading">Academic rules</h2>
       <p>
         Edit your personal assessment weights, raw maxima, grade boundaries,

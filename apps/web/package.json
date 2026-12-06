@@ -9,15 +9,20 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.2.1",
+    "tailwindcss": "^4.3.5",
     "vite": "^8.3.6"
   },
   "dependencies": {
+    "@bunkbuddy/core": "workspace:*",
     "@bunkbuddy/shared": "workspace:*",
+    "@fontsource/figtree": "^5.3.0",
     "@supabase/supabase-js": "^2.120.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7"
   }
 }

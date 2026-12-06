@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Start M3 with a premium cream/charcoal academic dashboard, collapsible sidebar, responsive navigation, GPA charts, subject tables and keyboard search.
+- Add persisted appearance controls, reduced-motion support, session targets and activity while retaining the Supabase academic rules editor. The owner-requested restrained visual direction supersedes the earlier mascot and pink theme.
+
 - Reconcile M2 with the merged M1 baseline while preserving academic rules, editable settings, database tests and core coverage enforcement.
 
 - Add an editable, validated academic-rule settings screen with Supabase email sign-in and per-account persistence.
