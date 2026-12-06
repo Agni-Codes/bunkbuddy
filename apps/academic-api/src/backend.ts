@@ -1,3 +1,9 @@
+import {
+  extractionRunSchema,
+  eventCandidateSchema,
+  academicEventSchema,
+  eventEvidenceSchema,
+} from "@bunkbuddy/shared";
 import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import {
@@ -23,7 +29,7 @@ export function databaseError(
   if (!error) return;
   if (["40001", "23505", "40P01"].includes(error.code ?? ""))
     throw new ApiError(
-      "Data changed or a matching class exists. Refresh the preview before saving.",
+      "Data changed or a matching record exists. Refresh the review before saving.",
       409,
       "revision_conflict",
     );
@@ -31,14 +37,14 @@ export function databaseError(
     throw new ApiError("Resource unavailable.", 404, "not_found");
   if (["42P01", "PGRST202", "PGRST205"].includes(error.code ?? ""))
     throw new ApiError(
-      "P3 database foundation is unavailable. No timetable changes were saved.",
+      "Academic database foundation is unavailable. No changes were saved.",
       503,
       "foundation_unavailable",
     );
   if (error.code === "55000")
     throw new ApiError(error.message, 409, "lifecycle_conflict");
   throw new ApiError(
-    "The database rejected this operation. No timetable changes were saved.",
+    "The database rejected this operation. No changes were saved.",
     422,
     "database_rejected",
   );
@@ -73,6 +79,60 @@ export function createBackend(url: string, key: string) {
       databaseError(error);
       return data;
     },
+    async runs(owner: string, source: string) {
+      await this.rpc("m4b_extraction_expire", { p_owner: owner });
+      const { data, error } = await client
+        .from("extraction_runs")
+        .select("*")
+        .eq("user_id", owner)
+        .eq("source_id", source)
+        .order("started_at", { ascending: false });
+      databaseError(error);
+      return z.array(extractionRunSchema).parse(data);
+    },
+    async extraction(owner: string, id: string) {
+      const { data, error } = await client
+        .from("extraction_runs")
+        .select("*")
+        .eq("user_id", owner)
+        .eq("id", id)
+        .maybeSingle();
+      databaseError(error);
+      if (!data)
+        throw new ApiError("Extraction unavailable.", 404, "not_found");
+      const rows = await client
+        .from("event_candidates")
+        .select("*")
+        .eq("user_id", owner)
+        .eq("run_id", id)
+        .order("page_number")
+        .order("line_number");
+      databaseError(rows.error);
+      return {
+        run: extractionRunSchema.parse(data),
+        candidates: z.array(eventCandidateSchema).parse(rows.data),
+      };
+    },
+    async events(owner: string, semester: string) {
+      const events = await client
+        .from("academic_events")
+        .select("*")
+        .eq("user_id", owner)
+        .eq("semester_id", semester)
+        .order("starts_on");
+      databaseError(events.error);
+      const evidence = await client
+        .from("event_evidence")
+        .select("*")
+        .eq("user_id", owner)
+        .eq("semester_id", semester);
+      databaseError(evidence.error);
+      return {
+        events: z.array(academicEventSchema).parse(events.data),
+        evidence: z.array(eventEvidenceSchema).parse(evidence.data),
+      };
+    },
+
     async cleanupCandidates(after?: string) {
       let query = client
         .from("academic_sources")

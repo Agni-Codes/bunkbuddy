@@ -16,6 +16,7 @@ export default defineConfig({
         "apps/academic-api/src/backend.ts",
         "apps/academic-api/src/files.ts",
         "apps/academic-api/src/cleanup.ts",
+        "apps/academic-api/src/extraction/{jobs,isolated,provider}.ts",
         "packages/**/src/**/*.ts",
       ],
       thresholds: { "packages/core/src/**": { lines: 100 } },

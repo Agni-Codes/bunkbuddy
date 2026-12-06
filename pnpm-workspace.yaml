@@ -4,6 +4,7 @@ packages:
 
 allowBuilds:
   esbuild: true
+  tesseract.js: false
 
 # Patched transitive tooling dependencies flagged by pnpm audit.
 overrides:

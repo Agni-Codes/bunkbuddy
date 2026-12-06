@@ -1,3 +1,12 @@
+import {
+  extractionRunSchema,
+  eventCandidateSchema,
+  academicEventSchema,
+  eventEvidenceSchema,
+  deletionPlanSchema,
+  reviewRequestSchema,
+  type ReviewRequest,
+} from "@bunkbuddy/shared";
 import { z } from "zod";
 import {
   sourceSchema,
@@ -62,6 +71,49 @@ function upload(file: File, id: string) {
   return { method: "POST", headers: { "Idempotency-Key": id }, body: data };
 }
 export const academicApi = {
+  runs: async (source: string, signal?: AbortSignal) =>
+    z
+      .array(extractionRunSchema)
+      .parse(await json("/v1/sources/" + source + "/extractions", { signal })),
+  extract: async (source: string, revision: number, id: string) =>
+    extractionRunSchema.parse(
+      await json("/v1/sources/" + source + "/extractions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": id },
+        body: JSON.stringify({ revision }),
+      }),
+    ),
+  extraction: async (id: string, signal?: AbortSignal) => {
+    const data = await json("/v1/extractions/" + id, { signal });
+    return {
+      run: extractionRunSchema.parse(data.run),
+      candidates: z.array(eventCandidateSchema).parse(data.candidates),
+    };
+  },
+  review: async (id: string, body: ReviewRequest) =>
+    json("/v1/extractions/" + id + "/review", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(reviewRequestSchema.parse(body)),
+    }),
+  events: async (semester: string, signal?: AbortSignal) => {
+    const data = await json("/v1/semesters/" + semester + "/events", {
+      signal,
+    });
+    return {
+      events: z.array(academicEventSchema).parse(data.events),
+      evidence: z.array(eventEvidenceSchema).parse(data.evidence),
+    };
+  },
+  deletionPlan: async (id: string, signal?: AbortSignal) =>
+    deletionPlanSchema.parse(
+      await json("/v1/sources/" + id + "/deletion-plan", { signal }),
+    ),
+  page: async (id: string, page: number, signal?: AbortSignal) =>
+    (
+      await academicRequest("/v1/sources/" + id + "/pages/" + page, { signal })
+    ).blob(),
+
   sources: async (semester: string, signal: AbortSignal) =>
     z
       .array(sourceSchema)
@@ -70,12 +122,28 @@ export const academicApi = {
     sourceSchema.parse(
       await json("/v1/semesters/" + semester + "/sources", upload(file, id)),
     ),
-  remove: async (id: string, revision: number) =>
+  remove: async (
+    id: string,
+    revision: number,
+    options: {
+      event_action: "keep" | "delete";
+      event_revisions: { id: string; revision: number }[];
+      delete_shared_confirmed: boolean;
+    } = {
+      event_action: "keep",
+      event_revisions: [],
+      delete_shared_confirmed: false,
+    },
+  ) =>
     sourceSchema.parse(
       await json("/v1/sources/" + id, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ revision, keep_imported_classes: true }),
+        body: JSON.stringify({
+          revision,
+          keep_imported_classes: true,
+          ...options,
+        }),
       }),
     ),
   view: async (id: string, signal?: AbortSignal) =>

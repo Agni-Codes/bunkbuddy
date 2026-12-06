@@ -16,7 +16,8 @@
       "feat/m4b-p1-timetable-foundation": false,
       "feat/m4b-p2-manual-timetable": false,
       "fix/overview-main-thread": false,
-      "feat/m4b-p3-sources-csv": false
+      "feat/m4b-p3-sources-csv": false,
+      "feat/m4b-p4-calendar-review": false
     }
   }
 }

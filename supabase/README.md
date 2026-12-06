@@ -25,3 +25,5 @@ Portal sync, snapshots retention, gateway writes, and offline edit replay remain
 M4b P1 is documented in [timetable-foundation.md](timetable-foundation.md), including the additive D1 migration, authenticated mutation contract, ownership tests and rollback/recovery. It does not change the M2 setup or enable portal integration.
 
 M4b P3 D2 setup, security, private Storage lifecycle and guarded recovery are documented in [sources-csv.md](../docs/sources-csv.md). M2/D1 migrations remain unchanged; hosted installation is deferred.
+
+M4b P4 D3 extraction runs, reviewed academic events, evidence/RLS, event-aware source retirement and guarded rollback are documented in [calendar-extraction.md](../docs/calendar-extraction.md). Apply only after M2/D1/D2 with separate deployment authorization; no hosted migration is applied by this PR.

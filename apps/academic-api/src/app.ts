@@ -1,3 +1,13 @@
+import { ExtractionJobs } from "./extraction/jobs";
+import { IsolatedLocalProvider } from "./extraction/isolated";
+import type { ExtractionProvider } from "./extraction/provider";
+import {
+  EXTRACTION_LIMITS,
+  extractionRunSchema,
+  reviewRequestSchema,
+  deletionPlanSchema,
+  sourceDeleteRequestSchema,
+} from "@bunkbuddy/shared";
 import Fastify, { type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
@@ -24,6 +34,7 @@ export async function createAcademicApi(
   backend: Backend,
   origins: string[],
   limits = { uploadsPerMinute: 10, requestsPerMinute: 120 },
+  provider: ExtractionProvider = new IsolatedLocalProvider(),
 ) {
   const app = Fastify({
     logger: false,
@@ -245,21 +256,19 @@ export async function createAcademicApi(
   });
   app.delete("/v1/sources/:source", async (r, reply) => {
     const id = param(r, "source"),
-      body = z
-        .object({
-          revision: z.number().int().positive(),
-          keep_imported_classes: z.literal(true),
-        })
-        .strict()
-        .parse(r.body);
+      body = sourceDeleteRequestSchema.parse(r.body);
     let source = sourceSchema.parse(
-      await backend.rpc("m4b_source_delete", {
+      await backend.rpc("m4b_retire_source", {
         p_owner: owner(r),
         p_id: id,
         p_revision: body.revision,
         p_phase: "request",
+        p_event_action: body.event_action,
+        p_event_revisions: body.event_revisions,
+        p_delete_shared: body.delete_shared_confirmed,
       }),
     );
+    jobs.cancelSource(id);
     try {
       await backend.remove(source.object_key);
     } catch (error) {
@@ -360,6 +369,106 @@ export async function createAcademicApi(
         }),
       );
   });
+
+  const jobs = new ExtractionJobs(backend, provider);
+  app.addHook("onClose", async () => jobs.close());
+  app.get("/v1/sources/:source/extractions", async (r) => {
+    await backend.source(owner(r), param(r, "source"));
+    return backend.runs(owner(r), param(r, "source"));
+  });
+  app.post(
+    "/v1/sources/:source/extractions",
+    { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } },
+    async (r, reply) => {
+      const body = z
+        .object({ revision: z.number().int().positive() })
+        .strict()
+        .parse(r.body);
+      const run = await jobs.start(
+        owner(r),
+        param(r, "source"),
+        body.revision,
+        z.uuid().parse(r.headers["idempotency-key"]),
+      );
+      return reply.code(202).send(extractionRunSchema.parse(run));
+    },
+  );
+  app.get("/v1/extractions/:run", async (r) => {
+    await backend.rpc("m4b_extraction_expire", { p_owner: owner(r) });
+    return backend.extraction(owner(r), param(r, "run"));
+  });
+  app.post("/v1/extractions/:run/review", async (r) => {
+    const body = reviewRequestSchema.parse(r.body);
+    return backend.rpc("m4b_review_candidates", {
+      p_owner: owner(r),
+      p_run: param(r, "run"),
+      p_revision: body.run_revision,
+      p_operation: body.operation_id,
+      p_decisions: body.decisions,
+    });
+  });
+  app.get("/v1/semesters/:semester/events", async (r) =>
+    backend.events(owner(r), param(r, "semester")),
+  );
+  app.get("/v1/sources/:source/deletion-plan", async (r) =>
+    deletionPlanSchema.parse(
+      await backend.rpc("m4b_source_deletion_plan", {
+        p_owner: owner(r),
+        p_source: param(r, "source"),
+      }),
+    ),
+  );
+  let rendering = false;
+  app.get("/v1/sources/:source/pages/:page", async (r, reply) => {
+    if (rendering)
+      throw new ApiError(
+        "Page rendering is busy. Retry shortly.",
+        503,
+        "render_busy",
+      );
+    rendering = true;
+    try {
+      const source = await backend.source(owner(r), param(r, "source"));
+      if (source.status !== "ready" || source.source_kind !== "document")
+        throw new ApiError(
+          "Original is unavailable.",
+          409,
+          "source_unavailable",
+        );
+      const page = z.coerce
+        .number()
+        .int()
+        .min(1)
+        .max(EXTRACTION_LIMITS.pages)
+        .parse((r.params as Record<string, string>).page);
+      const bytes = await backend.download(source.object_key);
+      if (sha256(bytes) !== source.sha256)
+        throw new ApiError(
+          "Source checksum mismatch. Re-upload the original.",
+          409,
+          "source_integrity_failed",
+        );
+      let rendered: Uint8Array;
+      try {
+        rendered = await provider.render(
+          { bytes, mime: source.mime_type! },
+          page,
+        );
+      } catch {
+        throw new ApiError(
+          "Page could not be rendered within the processing limits. Download the private original instead.",
+          422,
+          "render_failed",
+        );
+      }
+      if ((await backend.source(owner(r), source.id)).status !== "ready")
+        throw new ApiError("Source was retired.", 409, "source_unavailable");
+      return reply.type("image/png").send(Buffer.from(rendered));
+    } finally {
+      rendering = false;
+    }
+  });
+
   await app.ready();
   return app;
 }
