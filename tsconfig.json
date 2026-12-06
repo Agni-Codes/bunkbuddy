@@ -3,6 +3,7 @@
   "compilerOptions": { "resolveJsonModule": true },
   "include": [
     "e2e",
+    "apps/academic-api",
     "packages",
     "supabase/tests",
     "playwright.config.ts",
