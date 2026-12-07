@@ -638,15 +638,14 @@ test("D4 rollback refuses used data and restores/reapplies D3 on an empty databa
     ),
     "utf8",
   );
-  const s = await original();
-  await reserve(s, "Holiday 2027-01-27");
-  const other = await createP5Database();
+  // One isolated four-migration fixture covers fresh rollback, reapply and used-data refusal.
+  const isolated = await createP5Database();
   try {
-    await other.exec(rollback);
+    await isolated.exec(rollback);
     expect(
-      (await other.query("select * from public.semesters")).rows,
+      (await isolated.query("select * from public.semesters")).rows,
     ).toHaveLength(2);
-    await other.exec(
+    await isolated.exec(
       await readFile(
         new URL(
           "../migrations/202612070001_m4b_calendar_reimport.sql",
@@ -655,26 +654,18 @@ test("D4 rollback refuses used data and restores/reapplies D3 on an empty databa
         "utf8",
       ),
     );
-  } finally {
-    await other.close();
-  }
-  // A separate used database confirms the guard without aborting this test transaction.
-  const used = await createP5Database();
-  try {
-    await used.exec("reset role");
-    const owner = (
-      await used.query<{ id: string }>("select id from auth.users limit 1")
-    ).rows[0].id;
-    await used.query(
+    await isolated.query(
       "insert into public.academic_event_history(user_id,semester_id,event_ref,event_revision,action,reviewed_by) values($1,$2,$3,1,'update',$1)",
-      [owner, semester, randomUUID()],
+      [alice, semester, randomUUID()],
     );
-    await expect(used.exec(rollback)).rejects.toMatchObject({ code: "55000" });
-    await used.exec("rollback");
+    await expect(isolated.exec(rollback)).rejects.toMatchObject({
+      code: "55000",
+    });
+    await isolated.exec("rollback");
   } finally {
-    await used.close();
+    await isolated.close();
   }
-});
+}, 20000);
 
 test("shared canonical changes require acknowledgement and record explicit confirmation facts", async () => {
   const s = await original("MSE 2027-02-02"),

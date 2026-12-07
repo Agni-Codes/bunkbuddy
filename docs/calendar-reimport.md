@@ -1,6 +1,6 @@
 # M4b P5: academic calendar re-import and change detection
 
-P5 is stacked on PR #18. M2 and D1–D3 are prerequisites. This package adds D4 and extends the existing academic API, local extraction provider and timetable source manager. **No hosted migration, deployment or merge is performed.** TCS, portal automation and live calendar sync remain deferred.
+P5 is rebased onto main after [PR #18](https://github.com/Agni-Codes/bunkbuddy/pull/18) was squash-merged. M2 and D1–D3 are prerequisites. This package adds D4 and extends the existing academic API, local extraction provider and timetable source manager. **No hosted migration, deployment or merge is performed.** TCS, portal automation and live calendar sync remain deferred.
 
 ## Workflow and acceptance
 

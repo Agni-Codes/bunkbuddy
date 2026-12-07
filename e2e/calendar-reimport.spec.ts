@@ -265,7 +265,8 @@ test("manual identity review and stale changes retain drafts; comparison works o
     7,
     "Holiday 2027-01-26",
   );
-  await page.getByRole("button", { name: "Use dark theme" }).click();
+  await page.getByRole("button", { name: "Switch to dark theme" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   const event = (await events(backend, scope.semester))[0];
   await revise(page, await pdf("University closure 2027-01-26"), source);
   await compare(page);
