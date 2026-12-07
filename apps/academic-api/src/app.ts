@@ -3,6 +3,14 @@ import { IsolatedLocalProvider } from "./extraction/isolated";
 import type { ExtractionProvider } from "./extraction/provider";
 import {
   EXTRACTION_LIMITS,
+  reimportContextSchema,
+  reimportDetailSchema,
+  reimportCatalogSchema,
+  reimportBatchSchema,
+  reimportReviewSchema,
+  compareCalendar,
+  matchRowSchema,
+  eventHistorySchema,
   extractionRunSchema,
   reviewRequestSchema,
   deletionPlanSchema,
@@ -22,7 +30,7 @@ import {
   commitResultSchema,
   exportTimetableCsv,
 } from "@bunkbuddy/shared";
-import { ApiError, type Backend } from "./backend";
+import { ApiError, p4EventPayload, type Backend } from "./backend";
 import {
   validateDocument,
   validateFilename,
@@ -33,7 +41,11 @@ import {
 export async function createAcademicApi(
   backend: Backend,
   origins: string[],
-  limits = { uploadsPerMinute: 10, requestsPerMinute: 120 },
+  limits: {
+    uploadsPerMinute: number;
+    requestsPerMinute: number;
+    extractionsPerMinute?: number;
+  } = { uploadsPerMinute: 10, requestsPerMinute: 120 },
   provider: ExtractionProvider = new IsolatedLocalProvider(),
 ) {
   const app = Fastify({
@@ -44,7 +56,13 @@ export async function createAcademicApi(
   await app.register(cors, {
     origin: (origin, callback) =>
       callback(null, !origin || origins.includes(origin)),
-    allowedHeaders: ["Authorization", "Content-Type", "Idempotency-Key"],
+    allowedHeaders: [
+      "Authorization",
+      "Content-Type",
+      "Idempotency-Key",
+      "X-Source-Revision",
+      "X-Family-Revision",
+    ],
     methods: ["GET", "POST", "DELETE", "OPTIONS"],
     exposedHeaders: ["Content-Disposition"],
     credentials: false,
@@ -143,18 +161,21 @@ export async function createAcademicApi(
     kind: string,
     upload: { bytes: Buffer; name: string },
     mime: string,
+    prepared?: Record<string, unknown>,
   ) {
     const id = z.uuid().parse(request.headers["idempotency-key"]);
-    const raw = await backend.rpc("m4b_source_begin", {
-      p_owner: owner(request),
-      p_id: id,
-      p_semester: semester,
-      p_kind: kind,
-      p_filename: upload.name,
-      p_mime: mime,
-      p_size: upload.bytes.byteLength,
-      p_sha: sha256(upload.bytes),
-    });
+    const raw =
+      prepared ??
+      (await backend.rpc("m4b_source_begin", {
+        p_owner: owner(request),
+        p_id: id,
+        p_semester: semester,
+        p_kind: kind,
+        p_filename: upload.name,
+        p_mime: mime,
+        p_size: upload.bytes.byteLength,
+        p_sha: sha256(upload.bytes),
+      }));
     const source = sourceSchema.parse(raw);
     if (!raw.created) {
       if (source.status !== "ready")
@@ -378,7 +399,14 @@ export async function createAcademicApi(
   });
   app.post(
     "/v1/sources/:source/extractions",
-    { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } },
+    {
+      config: {
+        rateLimit: {
+          max: limits.extractionsPerMinute ?? 5,
+          timeWindow: "1 minute",
+        },
+      },
+    },
     async (r, reply) => {
       const body = z
         .object({ revision: z.number().int().positive() })
@@ -410,63 +438,267 @@ export async function createAcademicApi(
   app.get("/v1/semesters/:semester/events", async (r) =>
     backend.events(owner(r), param(r, "semester")),
   );
-  app.get("/v1/sources/:source/deletion-plan", async (r) =>
-    deletionPlanSchema.parse(
+  app.get("/v1/sources/:source/deletion-plan", async (r) => {
+    const plan = deletionPlanSchema.parse(
       await backend.rpc("m4b_source_deletion_plan", {
         p_owner: owner(r),
         p_source: param(r, "source"),
       }),
-    ),
-  );
-  let rendering = false;
+    );
+    return { ...plan, events: plan.events.map(p4EventPayload) };
+  });
+  // One native render per process. Repeated same-owner/page requests share only in-flight work.
+  const rendering = new Map<string, Promise<Uint8Array>>();
   app.get("/v1/sources/:source/pages/:page", async (r, reply) => {
-    if (rendering)
+    const source = await backend.source(owner(r), param(r, "source"));
+    if (source.status !== "ready" || source.source_kind !== "document")
+      throw new ApiError("Original is unavailable.", 409, "source_unavailable");
+    const page = z.coerce
+        .number()
+        .int()
+        .min(1)
+        .max(EXTRACTION_LIMITS.pages)
+        .parse((r.params as Record<string, string>).page),
+      key = owner(r) + "/" + source.id + "/" + source.revision + "/" + page;
+    if (rendering.size && !rendering.has(key))
       throw new ApiError(
         "Page rendering is busy. Retry shortly.",
         503,
         "render_busy",
       );
-    rendering = true;
-    try {
-      const source = await backend.source(owner(r), param(r, "source"));
-      if (source.status !== "ready" || source.source_kind !== "document")
-        throw new ApiError(
-          "Original is unavailable.",
-          409,
-          "source_unavailable",
-        );
-      const page = z.coerce
-        .number()
-        .int()
-        .min(1)
-        .max(EXTRACTION_LIMITS.pages)
-        .parse((r.params as Record<string, string>).page);
-      const bytes = await backend.download(source.object_key);
-      if (sha256(bytes) !== source.sha256)
-        throw new ApiError(
-          "Source checksum mismatch. Re-upload the original.",
-          409,
-          "source_integrity_failed",
-        );
-      let rendered: Uint8Array;
-      try {
-        rendered = await provider.render(
-          { bytes, mime: source.mime_type! },
-          page,
-        );
-      } catch {
-        throw new ApiError(
-          "Page could not be rendered within the processing limits. Download the private original instead.",
-          422,
-          "render_failed",
-        );
-      }
-      if ((await backend.source(owner(r), source.id)).status !== "ready")
-        throw new ApiError("Source was retired.", 409, "source_unavailable");
-      return reply.type("image/png").send(Buffer.from(rendered));
-    } finally {
-      rendering = false;
+    let work = rendering.get(key);
+    if (!work) {
+      work = (async () => {
+        const bytes = await backend.download(source.object_key);
+        if (sha256(bytes) !== source.sha256)
+          throw new ApiError(
+            "Source checksum mismatch. Re-upload the original.",
+            409,
+            "source_integrity_failed",
+          );
+        try {
+          return await provider.render(
+            { bytes, mime: source.mime_type! },
+            page,
+          );
+        } catch {
+          throw new ApiError(
+            "Page could not be rendered within processing limits. Retry or download the private original.",
+            422,
+            "render_failed",
+          );
+        }
+      })();
+      rendering.set(key, work);
+      void work.finally(() => rendering.delete(key)).catch(() => undefined);
     }
+    const rendered = await work;
+    if ((await backend.source(owner(r), source.id)).status !== "ready")
+      throw new ApiError("Source was retired.", 409, "source_unavailable");
+    return reply.type("image/png").send(Buffer.from(rendered));
+  });
+
+  app.get("/v1/semesters/:semester/reimports", async (r) =>
+    reimportCatalogSchema.parse(
+      await backend.rpc("m4b_reimport_catalog", {
+        p_owner: owner(r),
+        p_semester: param(r, "semester"),
+      }),
+    ),
+  );
+  app.get("/v1/semesters/:semester/event-history", async (r) =>
+    z
+      .array(eventHistorySchema)
+      .parse(await backend.history(owner(r), param(r, "semester"))),
+  );
+  app.post(
+    "/v1/sources/:source/revisions",
+    {
+      config: {
+        rateLimit: { max: limits.uploadsPerMinute, timeWindow: "1 minute" },
+      },
+    },
+    async (r) =>
+      limited(async () => {
+        const parent = await backend.source(owner(r), param(r, "source")),
+          upload = await file(r);
+        let mime: string;
+        try {
+          mime = await validateDocument(upload.bytes, upload.name, upload.mime);
+        } catch {
+          throw new ApiError(
+            "Invalid revised document. Use PDF, PNG, JPG or JPEG within 15 MB and the processing limits.",
+            422,
+            "invalid_document",
+          );
+        }
+        const reserved = await backend.rpc("m4b_reimport_begin", {
+          p_owner: owner(r),
+          p_id: z.uuid().parse(r.headers["idempotency-key"]),
+          p_parent: parent.id,
+          p_source_revision: z.coerce
+            .number()
+            .int()
+            .positive()
+            .parse(r.headers["x-source-revision"]),
+          p_family_revision: z.coerce
+            .number()
+            .int()
+            .nonnegative()
+            .parse(r.headers["x-family-revision"]),
+          p_filename: upload.name,
+          p_mime: mime,
+          p_size: upload.bytes.byteLength,
+          p_sha: sha256(upload.bytes),
+        });
+        if (reserved.created)
+          await store(
+            r,
+            parent.semester_id,
+            "document",
+            upload,
+            mime,
+            reserved.source,
+          );
+        return {
+          source: sourceSchema.parse(
+            await backend.source(owner(r), reserved.source.id),
+          ),
+          batch: reserved.batch
+            ? reimportBatchSchema.parse(
+                await backend.rpc("m4b_reimport_refresh", {
+                  p_owner: owner(r),
+                  p_batch: reserved.batch.id,
+                }),
+              )
+            : null,
+          repeated: !reserved.created,
+        };
+      }),
+  );
+  app.get("/v1/reimports/:batch", async (r) => {
+    await backend.rpc("m4b_extraction_expire", { p_owner: owner(r) });
+    await backend.rpc("m4b_reimport_refresh", {
+      p_owner: owner(r),
+      p_batch: param(r, "batch"),
+    });
+    return reimportDetailSchema.parse(
+      await backend.rpc("m4b_reimport_detail", {
+        p_owner: owner(r),
+        p_batch: param(r, "batch"),
+      }),
+    );
+  });
+  app.post(
+    "/v1/reimports/:batch/extract",
+    {
+      config: {
+        rateLimit: {
+          max: limits.extractionsPerMinute ?? 5,
+          timeWindow: "1 minute",
+        },
+      },
+    },
+    async (r) => {
+      const body = z
+          .object({
+            revision: z.number().int().positive(),
+            discard: z.boolean().default(false),
+          })
+          .strict()
+          .parse(r.body),
+        id = param(r, "batch"),
+        run = z.uuid().parse(r.headers["idempotency-key"]);
+      const ctx = reimportContextSchema.parse(
+        await backend.rpc("m4b_reimport_context", {
+          p_owner: owner(r),
+          p_batch: id,
+        }),
+      );
+      await jobs.start(
+        owner(r),
+        ctx.source.id,
+        ctx.source.revision,
+        run,
+        async () => {
+          const saved = await backend.rpc("m4b_reimport_prepare_run", {
+            p_owner: owner(r),
+            p_batch: id,
+            p_revision: body.revision,
+            p_run: run,
+            p_discard: body.discard,
+            p_provider: provider.id,
+            p_version: provider.version,
+          });
+          return saved.run;
+        },
+      );
+      return reimportBatchSchema.parse(
+        await backend.rpc("m4b_reimport_refresh", {
+          p_owner: owner(r),
+          p_batch: id,
+        }),
+      );
+    },
+  );
+  app.post("/v1/reimports/:batch/compare", async (r) => {
+    const body = z
+        .object({
+          revision: z.number().int().positive(),
+          rebuild: z.boolean().default(false),
+        })
+        .strict()
+        .parse(r.body),
+      id = param(r, "batch");
+    await backend.rpc("m4b_reimport_refresh", {
+      p_owner: owner(r),
+      p_batch: id,
+    });
+    const ctx = reimportContextSchema.parse(
+      await backend.rpc("m4b_reimport_context", {
+        p_owner: owner(r),
+        p_batch: id,
+      }),
+    );
+    if (!ctx.run || !["completed", "partial"].includes(ctx.run.status))
+      throw new ApiError(
+        "Finish extraction before building a comparison.",
+        409,
+        "extraction_pending",
+      );
+    const rows = z.array(matchRowSchema).parse(
+      compareCalendar({
+        baseline: ctx.baseline,
+        candidates: ctx.candidates,
+        catalog: ctx.catalog,
+        partial: ctx.run.status === "partial",
+      }),
+    );
+    await backend.rpc("m4b_reimport_stage", {
+      p_owner: owner(r),
+      p_batch: id,
+      p_revision: body.revision,
+      p_signature: ctx.signature,
+      p_rows: rows,
+      p_rebuild: body.rebuild,
+    });
+    return reimportDetailSchema.parse(
+      await backend.rpc("m4b_reimport_detail", {
+        p_owner: owner(r),
+        p_batch: id,
+      }),
+    );
+  });
+  app.post("/v1/reimports/:batch/review", async (r) => {
+    const body = reimportReviewSchema.parse(r.body);
+    return backend.rpc("m4b_reimport_review", {
+      p_owner: owner(r),
+      p_batch: param(r, "batch"),
+      p_revision: body.revision,
+      p_operation: body.operation_id,
+      p_apply: body.apply,
+      p_decisions: body.decisions,
+    });
   });
 
   await app.ready();

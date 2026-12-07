@@ -17,7 +17,13 @@ export class ExtractionJobs {
     private backend: Backend,
     readonly provider: ExtractionProvider = new IsolatedLocalProvider(),
   ) {}
-  async start(owner: string, sourceId: string, revision: number, id: string) {
+  async start(
+    owner: string,
+    sourceId: string,
+    revision: number,
+    id: string,
+    prepare?: () => Promise<Record<string, unknown>>,
+  ) {
     if (this.active.size + this.starting >= 1 && !this.active.has(id))
       throw new ApiError(
         "Extraction is busy. Retry shortly.",
@@ -26,14 +32,16 @@ export class ExtractionJobs {
       );
     this.starting++;
     try {
-      const raw = await this.backend.rpc("m4b_extraction_begin", {
-        p_owner: owner,
-        p_source: sourceId,
-        p_source_revision: revision,
-        p_id: id,
-        p_provider: this.provider.id,
-        p_version: this.provider.version,
-      });
+      const raw = prepare
+        ? ((await prepare()) as Awaited<ReturnType<Backend["rpc"]>>)
+        : await this.backend.rpc("m4b_extraction_begin", {
+            p_owner: owner,
+            p_source: sourceId,
+            p_source_revision: revision,
+            p_id: id,
+            p_provider: this.provider.id,
+            p_version: this.provider.version,
+          });
       if (raw.created && !this.active.has(raw.id)) {
         const controller = new AbortController();
         const promise = this.work(owner, raw, controller)

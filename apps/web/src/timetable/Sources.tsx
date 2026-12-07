@@ -4,6 +4,8 @@ import { MAX_SOURCE_BYTES, type AcademicSource } from "@bunkbuddy/shared";
 import { academicApi, academicApiConfigured } from "./academic-api";
 import { CalendarReview } from "./CalendarReview";
 import { AcceptedEvents } from "./AcceptedEvents";
+import { ReimportUpload } from "./ReimportUpload";
+import { CalendarComparison } from "./CalendarComparison";
 
 export function Sources({
   userId,
@@ -12,6 +14,8 @@ export function Sources({
   userId: string;
   semester: string;
 }) {
+  const [revising, setRevising] = useState<AcademicSource | null>(null),
+    [comparison, setComparison] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState<AcademicSource | null>(null);
   const [open, setOpen] = useState(false),
     [file, setFile] = useState<File | null>(null),
@@ -31,6 +35,12 @@ export function Sources({
     queryKey: ["academic", userId, semester, "sources"],
     queryFn: ({ signal }) => academicApi.sources(semester, signal),
     enabled: open && academicApiConfigured,
+  });
+  const revisions = useQuery({
+    queryKey: ["academic", userId, semester, "reimports"],
+    queryFn: ({ signal }) => academicApi.reimports(semester, signal),
+    enabled: open && academicApiConfigured,
+    retry: false,
   });
   useEffect(
     () => () => {
@@ -143,47 +153,92 @@ export function Sources({
               <div className="tt-source-list">
                 {sources.data
                   ?.filter((s) => s.status !== "deleted")
-                  .map((source) => (
-                    <article key={source.id} className="tt-list-row">
-                      <div>
-                        <h3>{source.original_filename ?? "Retired source"}</h3>
-                        <p>
-                          {source.source_kind === "document"
-                            ? "Calendar document"
-                            : "Timetable CSV"}{" "}
-                          · {source.size_bytes?.toLocaleString()} bytes
-                        </p>
-                        <p>
-                          {source.status.replace("_", " ")} · unverified ·
-                          uploaded{" "}
-                          {new Date(source.created_at).toLocaleString()}
-                        </p>
-                      </div>
-                      <div className="tt-actions">
-                        <button
-                          disabled={source.status !== "ready"}
-                          onClick={() => void show(source)}
-                        >
-                          View original
-                        </button>
-                        {source.source_kind === "document" && (
+                  .map((source) => {
+                    const version = revisions.data?.versions.find(
+                        (v) => v.source_id === source.id,
+                      ),
+                      family = revisions.data?.families.find(
+                        (f) => f.id === version?.family_id,
+                      ),
+                      batch = revisions.data?.batches.find(
+                        (b) => b.source_id === source.id,
+                      ),
+                      active = revisions.data?.batches.some(
+                        (b) =>
+                          b.family_id === family?.id &&
+                          [
+                            "uploading",
+                            "queued",
+                            "extracting",
+                            "ready",
+                          ].includes(b.status),
+                      );
+                    return (
+                      <article key={source.id} className="tt-list-row">
+                        <div>
+                          <h3>
+                            {source.original_filename ?? "Retired source"}
+                          </h3>
+                          <p>
+                            {source.source_kind === "document"
+                              ? "Calendar document"
+                              : "Timetable CSV"}{" "}
+                            · {source.size_bytes?.toLocaleString()} bytes
+                          </p>
+                          <p>
+                            {source.status.replace("_", " ")} · unverified ·
+                            uploaded{" "}
+                            {new Date(source.created_at).toLocaleString()}
+                          </p>
+                        </div>
+                        <div className="tt-actions">
                           <button
                             disabled={source.status !== "ready"}
-                            onClick={() => setReviewing(source)}
+                            onClick={() => void show(source)}
                           >
-                            Review calendar
+                            View original
                           </button>
-                        )}
-                        <button onClick={() => setDeleting(source)}>
-                          {["deleting", "cleanup_failed"].includes(
-                            source.status,
-                          )
-                            ? "Retry cleanup"
-                            : "Delete source"}
-                        </button>
-                      </div>
-                    </article>
-                  ))}
+                          {source.source_kind === "document" &&
+                            !version?.parent_source_id &&
+                            (!family ||
+                              family.current_source_id === source.id) && (
+                              <button
+                                disabled={source.status !== "ready" || active}
+                                onClick={() => setReviewing(source)}
+                              >
+                                Review calendar
+                              </button>
+                            )}
+                          {batch && (
+                            <button onClick={() => setComparison(batch.id)}>
+                              Review changes
+                            </button>
+                          )}
+                          {source.source_kind === "document" &&
+                            (!family ||
+                              family.current_source_id === source.id) && (
+                              <button
+                                disabled={
+                                  source.status !== "ready" ||
+                                  active ||
+                                  !revisions.isSuccess
+                                }
+                                onClick={() => setRevising(source)}
+                              >
+                                Upload revised calendar
+                              </button>
+                            )}
+                          <button onClick={() => setDeleting(source)}>
+                            {["deleting", "cleanup_failed"].includes(
+                              source.status,
+                            )
+                              ? "Retry cleanup"
+                              : "Delete source"}
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
               </div>
               {sources.isSuccess &&
                 !sources.data.some((s) => s.status !== "deleted") && (
@@ -192,6 +247,37 @@ export function Sources({
                   </p>
                 )}
             </>
+          )}
+          {revisions.error && (
+            <p className="tt-notice">
+              Calendar revision management is unavailable:{" "}
+              {revisions.error.message} Existing source viewing and P4 review
+              remain available.
+            </p>
+          )}
+          {!!revisions.data?.batches.length && (
+            <details className="tt-comparison-history">
+              <summary>
+                Calendar version comparisons ({revisions.data.batches.length})
+              </summary>
+              {revisions.data.batches.map((b) => (
+                <article key={b.id}>
+                  <div>
+                    <h3>
+                      {sources.data?.find((s) => s.id === b.source_id)
+                        ?.original_filename ?? "Retired calendar version"}
+                    </h3>
+                    <p>
+                      {b.status} � {new Date(b.created_at).toLocaleString()} �
+                      review revision {b.revision}
+                    </p>
+                  </div>
+                  <button onClick={() => setComparison(b.id)}>
+                    Open comparison
+                  </button>
+                </article>
+              ))}
+            </details>
           )}
           {academicApiConfigured && (
             <AcceptedEvents
@@ -211,6 +297,33 @@ export function Sources({
             </p>
           )}
         </div>
+      )}
+      {revising && (
+        <ReimportUpload
+          source={revising}
+          familyRevision={
+            revisions.data?.families.find(
+              (f) => f.current_source_id === revising.id,
+            )?.revision ?? 0
+          }
+          onClose={() => setRevising(null)}
+          onDone={(id, text) => {
+            setRevising(null);
+            setMessage(text);
+            setComparison(id);
+            refresh();
+          }}
+        />
+      )}
+      {comparison && (
+        <CalendarComparison
+          key={comparison}
+          id={comparison}
+          userId={userId}
+          semester={semester}
+          onClose={() => setComparison(null)}
+          onSaved={refresh}
+        />
       )}
       {reviewing && (
         <CalendarReview

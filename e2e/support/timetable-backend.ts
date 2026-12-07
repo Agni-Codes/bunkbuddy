@@ -1,4 +1,4 @@
-// Test-only Supabase/Auth/Storage transport. SQL behavior uses the actual M2, D1, D2 and D3 migrations.
+// Test-only Supabase/Auth/Storage transport. SQL behavior uses the actual M2, D1, D2, D3 and D4 migrations.
 // File bytes live in an isolated in-memory store, never a hosted bucket or production bundle.
 import {
   createServer as createHttpServer,
@@ -17,7 +17,7 @@ import {
 } from "../../supabase/tests/p3-database";
 import { createBackend } from "../../apps/academic-api/src/backend";
 import { createAcademicApi } from "../../apps/academic-api/src/app";
-import { createP4Database } from "../../supabase/tests/p4-database";
+import { createP5Database } from "../../supabase/tests/p5-database";
 import type { ExtractionProvider } from "../../apps/academic-api/src/extraction/provider";
 export { alice, bob };
 const serviceKey = "test-only-service-key";
@@ -36,6 +36,13 @@ const tables = new Set([
   "academic_events",
   "event_evidence",
   "academic_review_actions",
+  "calendar_source_families",
+  "calendar_source_versions",
+  "calendar_event_links",
+  "calendar_reimports",
+  "calendar_changes",
+  "academic_event_history",
+  "calendar_import_actions",
 ]);
 const columns = new Set([
   "user_id",
@@ -63,6 +70,14 @@ const rpcs = new Set([
   "m4b_review_candidates",
   "m4b_retire_source",
   "m4b_source_deletion_plan",
+  "m4b_reimport_begin",
+  "m4b_reimport_refresh",
+  "m4b_reimport_prepare_run",
+  "m4b_reimport_context",
+  "m4b_reimport_stage",
+  "m4b_reimport_detail",
+  "m4b_reimport_review",
+  "m4b_reimport_catalog",
 ]);
 async function bytes(req: IncomingMessage) {
   const chunks: Buffer[] = [];
@@ -74,7 +89,7 @@ async function body(req: IncomingMessage) {
   return buffer.length ? JSON.parse(buffer.toString()) : {};
 }
 export async function startTimetableBackend(provider?: ExtractionProvider) {
-  const db = await createP4Database(false);
+  const db = await createP5Database(false);
   await db.query("insert into auth.users values($1),($2)", [alice, bob]);
   const exp = Math.floor(Date.now() / 1000) + 3600;
   const token = (id: string) =>
@@ -323,7 +338,11 @@ export async function startTimetableBackend(provider?: ExtractionProvider) {
   const academicApp = await createAcademicApi(
     createBackend(api, serviceKey),
     origins,
-    { uploadsPerMinute: 200, requestsPerMinute: 500 },
+    {
+      uploadsPerMinute: 200,
+      requestsPerMinute: 1000,
+      extractionsPerMinute: 200,
+    },
     provider,
   );
   const academicUrl = await academicApp.listen({ port: 0, host: "127.0.0.1" });
@@ -410,6 +429,16 @@ export async function startTimetableBackend(provider?: ExtractionProvider) {
           },
         });
         return { semester, section, version };
+      });
+    },
+    async bumpAcademicEvent(id: string) {
+      await serial(async () => {
+        await db.exec("reset role");
+        await db.query(
+          "update public.academic_events set venue='Changed in another tab',user_corrected=true,revision=revision+1 where id=$1 and user_id=$2",
+          [id, alice],
+        );
+        await p3Login(db, null, true);
       });
     },
     async bumpEntry(id: string) {
