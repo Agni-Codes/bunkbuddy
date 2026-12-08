@@ -37,6 +37,7 @@ const schemas = {
   timetable_exceptions: timetableExceptionInputSchema,
 };
 const nullable = new Set([
+  "subject_code",
   "faculty",
   "room",
   "starts_on",

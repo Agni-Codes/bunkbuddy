@@ -96,3 +96,7 @@ See [calendar-extraction.md](calendar-extraction.md) and [ADR 0002](adr/0002-loc
 ## M4b P5 revised academic calendars
 
 See [calendar-reimport.md](calendar-reimport.md) and [ADR 0003](adr/0003-reviewed-calendar-reimports.md). D4 follows M2/D1�D3; no hosted installation runs from CI/build. Keep a D4-aware API when rolling back the UI. Review drafts and extraction never publish; resolve all rows before atomic application. Inspect source versions and canonical history before recovery, and prefer forward fixes once D4 data exists.
+
+## M4b P6 unified academic calendar
+
+See [unified-calendar.md](unified-calendar.md) for /calendar, data/scoping rules, timezone and exam labels, verification and recovery. P6 is stacked on PR #19 and needs no new migration. Deploy its read endpoint and frontend together after development acceptance; separately allowlist the trusted /calendar Auth redirect. Do not apply D1–D4 to hosted Supabase from this package. Roll back to P5 without database changes. Academic overlays never silently cancel teaching; use explicit timetable exceptions.

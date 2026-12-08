@@ -22,6 +22,7 @@ test("unknown faculty/room remain null and units stay explicit rather than infer
   });
   expect(payload).toMatchObject({
     subject_label: "Lab",
+    subject_code: null,
     faculty: null,
     room: null,
     attendance_units: 1,
@@ -87,4 +88,11 @@ test("switching from a replacement to a weekly holiday clears stale replacement 
     replacement_starts_at: null,
     teaching_effect: "none",
   });
+});
+
+test("optional subject identity is trimmed and preserved by revision-aware entry edits", () => {
+  expect(
+    editorPayload({ ...base, revision: 2 }, { subject_code: " SYN-1 " })
+      .subject_code,
+  ).toBe("SYN-1");
 });

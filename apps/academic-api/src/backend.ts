@@ -1,4 +1,5 @@
 import {
+  calendarRangeSchema,
   extractionRunSchema,
   eventCandidateSchema,
   academicEventSchema,
@@ -119,6 +120,97 @@ export function createBackend(url: string, key: string) {
         run: extractionRunSchema.parse(data),
         candidates: z.array(eventCandidateSchema).parse(rows.data),
       };
+    },
+    async calendar(
+      owner: string,
+      semester: string,
+      range: { start: string; end: string },
+    ) {
+      calendarRangeSchema.parse(range);
+      const scope = await client
+        .from("semesters")
+        .select("id")
+        .eq("id", semester)
+        .eq("user_id", owner)
+        .maybeSingle();
+      databaseError(scope.error);
+      if (!scope.data)
+        throw new ApiError("Semester unavailable.", 404, "not_found");
+      const events = [];
+      let after = "";
+      for (;;) {
+        let query = client
+          .from("academic_events")
+          .select("*")
+          .eq("user_id", owner)
+          .eq("semester_id", semester)
+          .lt("starts_on", range.end)
+          .gt("ends_on_exclusive", range.start)
+          .order("id")
+          .limit(500);
+        if (after) query = query.gt("id", after);
+        const page = await query;
+        databaseError(page.error);
+        const rows = z.array(academicEventSchema).parse(page.data);
+        if (!rows.length) break;
+        if (events.length + rows.length > 5000)
+          throw new ApiError(
+            "Too many calendar events. Narrow the calendar scope.",
+            422,
+            "calendar_limit",
+          );
+        events.push(...rows);
+        const next = rows.at(-1)!.id;
+        if (next <= after)
+          throw new ApiError(
+            "Calendar pagination did not advance.",
+            503,
+            "calendar_read",
+          );
+        after = next;
+      }
+      const accepted = events.filter(
+        (e) =>
+          e.calendar_status === "active" &&
+          e.reviewed_by === owner &&
+          !!e.reviewed_at,
+      );
+      const evidence = [];
+      for (let offset = 0; offset < accepted.length; offset += 50) {
+        const ids = accepted.slice(offset, offset + 50).map((e) => e.id);
+        let after = "";
+        for (;;) {
+          let query = client
+            .from("event_evidence")
+            .select("*")
+            .eq("user_id", owner)
+            .eq("semester_id", semester)
+            .in("event_id", ids)
+            .order("id")
+            .limit(500);
+          if (after) query = query.gt("id", after);
+          const page = await query;
+          databaseError(page.error);
+          const rows = z.array(eventEvidenceSchema).parse(page.data);
+          if (!rows.length) break;
+          if (evidence.length + rows.length > 10000)
+            throw new ApiError(
+              "Too much evidence for this calendar window.",
+              422,
+              "calendar_limit",
+            );
+          evidence.push(...rows);
+          const next = rows.at(-1)!.id;
+          if (next <= after)
+            throw new ApiError(
+              "Evidence pagination did not advance.",
+              503,
+              "calendar_read",
+            );
+          after = next;
+        }
+      }
+      return { events: accepted, evidence };
     },
     async events(owner: string, semester: string) {
       const events = await client

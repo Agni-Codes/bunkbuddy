@@ -43,6 +43,7 @@ const TargetEditor = lazy(() =>
   })),
 );
 const AccountWorkspace = lazy(() => import("./timetable/AccountWorkspace"));
+const Calendar = lazy(() => import("./timetable/Calendar"));
 const Timetable = lazy(() => import("./timetable/Timetable"));
 const AcademicSettings = lazy(() => import("./AcademicSettings"));
 const navigation: {
@@ -79,6 +80,14 @@ const navigation: {
     title: "Target planner",
     icon: "planner",
     description: "Define your next academic goal.",
+  },
+  {
+    path: "/calendar",
+    label: "Calendar",
+    title: "An academic rhythm.",
+    icon: "attendance",
+    description:
+      "Classes, reviewed dates and the changes that shape your semester.",
   },
   {
     path: "/timetable",
@@ -675,12 +684,16 @@ function SharedWorkspace() {
               <NavLink
                 className="button primary"
                 to={
-                  ["/settings", "/timetable"].includes(location.pathname)
+                  ["/settings", "/timetable", "/calendar"].includes(
+                    location.pathname,
+                  )
                     ? "/"
                     : "/planner"
                 }
               >
-                {["/settings", "/timetable"].includes(location.pathname)
+                {["/settings", "/timetable", "/calendar"].includes(
+                  location.pathname,
+                )
                   ? "Back to overview"
                   : "Set target"}
               </NavLink>
@@ -707,6 +720,7 @@ function SharedWorkspace() {
             }
           >
             <Routes>
+              <Route path="/calendar" element={<Calendar />} />
               <Route path="/timetable" element={<Timetable />} />
               <Route
                 path="/index.html"

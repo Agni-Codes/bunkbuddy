@@ -2,6 +2,7 @@ import { ExtractionJobs } from "./extraction/jobs";
 import { IsolatedLocalProvider } from "./extraction/isolated";
 import type { ExtractionProvider } from "./extraction/provider";
 import {
+  calendarRangeSchema,
   EXTRACTION_LIMITS,
   reimportContextSchema,
   reimportDetailSchema,
@@ -435,6 +436,13 @@ export async function createAcademicApi(
       p_decisions: body.decisions,
     });
   });
+  app.get("/v1/semesters/:semester/calendar", async (r) =>
+    backend.calendar(
+      owner(r),
+      param(r, "semester"),
+      calendarRangeSchema.parse(r.query),
+    ),
+  );
   app.get("/v1/semesters/:semester/events", async (r) =>
     backend.events(owner(r), param(r, "semester")),
   );

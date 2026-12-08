@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add M4b P6 unified Today/Week/Month calendar with timetable recurrence, cancellations/rescheduling, accepted/revised academic dates, conservative alias grouping, private evidence, explicit exam labels and accessible responsive views. No new migration or hosted rollout.
+
 - Add M4b P5 revised academic-source versions, conservative before/after matching, saved change reviews and atomic application with stable event IDs, explicit exam/shared-event confirmations, withdrawal/restoration history, idempotent uploads and D4 ownership/RLS. Hosted rollout remains deferred.
 
 - Add M4b P4 local PDF/image extraction, private original review, transactional candidate decisions and academic events with explicit exam-date confirmation, duplicate merge, ownership/RLS and event-aware source erasure. D3 and hosted rollout remain deferred.
