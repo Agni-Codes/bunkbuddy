@@ -1,11 +1,18 @@
 {
   "framework": "vite",
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ],
   "buildCommand": "npx --yes pnpm@11.25.0 build",
   "outputDirectory": "apps/web/dist",
   "installCommand": "npx --yes pnpm@11.25.0 install --frozen-lockfile",
   "git": {
     "deploymentEnabled": {
-      "Agni-Codes-patch-1": false
+      "Agni-Codes-patch-1": false,
+      "feat/m3-design-shell": false
     }
   }
 }
