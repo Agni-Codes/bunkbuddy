@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Repair M3/M4b integration with one shared shell/account/theme across Overview, timetable, calendar and advanced academic rules; preserve rule validation/persistence and guard late account responses. Audit ordered migrations/recovery and apply scoped development-tool security fixes without hosted changes.
+
 - Add M4b P6 unified Today/Week/Month calendar with timetable recurrence, cancellations/rescheduling, accepted/revised academic dates, conservative alias grouping, private evidence, explicit exam labels and accessible responsive views. No new migration or hosted rollout.
 
 - Add M4b P5 revised academic-source versions, conservative before/after matching, saved change reviews and atomic application with stable event IDs, explicit exam/shared-event confirmations, withdrawal/restoration history, idempotent uploads and D4 ownership/RLS. Hosted rollout remains deferred.

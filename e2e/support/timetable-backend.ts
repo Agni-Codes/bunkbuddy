@@ -22,6 +22,7 @@ import type { ExtractionProvider } from "../../apps/academic-api/src/extraction/
 export { alice, bob };
 const serviceKey = "test-only-service-key";
 const tables = new Set([
+  "academic_settings",
   "semesters",
   "academic_sections",
   "timetable_versions",
@@ -55,6 +56,7 @@ const columns = new Set([
   "run_id",
   "event_id",
   "source_id",
+  "revision",
   "status",
   "starts_on",
   "ends_on_exclusive",
@@ -140,7 +142,10 @@ export async function startTimetableBackend(provider?: ExtractionProvider) {
           "authorization,apikey,content-type,x-client-info,prefer,accept,x-supabase-api-version",
       ),
     );
-    res.setHeader("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS");
+    res.setHeader(
+      "Access-Control-Allow-Methods",
+      "GET,POST,PATCH,DELETE,OPTIONS",
+    );
     if (req.method === "OPTIONS") {
       res.writeHead(204);
       res.end();
@@ -254,7 +259,37 @@ export async function startTimetableBackend(provider?: ExtractionProvider) {
           if (!tables.has(table)) throw new Error("Unsupported test endpoint");
           if (missing && table !== "semesters")
             throw Object.assign(new Error("D1 missing"), { code: "42P01" });
-          if (req.method === "POST" && table === "semesters") {
+          if (
+            table === "academic_settings" &&
+            ["POST", "PATCH"].includes(req.method ?? "")
+          ) {
+            const p = await body(req);
+            const rows =
+              req.method === "POST"
+                ? (
+                    await db.query<{ row: unknown }>(
+                      "insert into public.academic_settings(user_id,config) values($1,$2) returning to_jsonb(academic_settings) row",
+                      [p.user_id, JSON.stringify(p.config)],
+                    )
+                  ).rows
+                : (
+                    await db.query<{ row: unknown }>(
+                      "update public.academic_settings set config=$1 where user_id=$2 and revision=$3 returning to_jsonb(academic_settings) row",
+                      [
+                        JSON.stringify(p.config),
+                        url.searchParams.get("user_id")?.replace(/^eq\./, ""),
+                        Number(
+                          url.searchParams
+                            .get("revision")
+                            ?.replace(/^eq\./, ""),
+                        ),
+                      ],
+                    )
+                  ).rows;
+            result = (req.headers.accept ?? "").includes("vnd.pgrst.object")
+              ? (rows[0]?.row ?? null)
+              : rows.map((r) => r.row);
+          } else if (req.method === "POST" && table === "semesters") {
             const p = await body(req);
             result = (
               await db.query<{ row: unknown }>(

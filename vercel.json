@@ -19,7 +19,8 @@
       "feat/m4b-p3-sources-csv": false,
       "feat/m4b-p4-calendar-review": false,
       "feat/m4b-p5-calendar-reimport": false,
-      "feat/m4b-p6-unified-calendar": false
+      "feat/m4b-p6-unified-calendar": false,
+      "fix/m4b-release-integration": false
     }
   }
 }

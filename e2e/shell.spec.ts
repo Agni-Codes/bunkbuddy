@@ -78,6 +78,8 @@ test("responsive dashboard and key screens remain readable", async ({
       "/planner",
       "/settings",
       "/dev/ui",
+      "/timetable",
+      "/calendar",
     ]) {
       await page.goto(route);
       await ready();
@@ -124,7 +126,7 @@ test("sidebar collapse persists and mobile navigation supports keyboard dismissa
   ).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(
-    drawer.getByRole("link", { name: "Demo student Account settings" }),
+    drawer.locator(".sidebar-profile"),
   ).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(

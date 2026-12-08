@@ -100,3 +100,7 @@ See [calendar-reimport.md](calendar-reimport.md) and [ADR 0003](adr/0003-reviewe
 ## M4b P6 unified academic calendar
 
 See [unified-calendar.md](unified-calendar.md) for /calendar, data/scoping rules, timezone and exam labels, verification and recovery. P6 is stacked on PR #19 and needs no new migration. Deploy its read endpoint and frontend together after development acceptance; separately allowlist the trusted /calendar Auth redirect. Do not apply D1–D4 to hosted Supabase from this package. Roll back to P5 without database changes. Academic overlays never silently cancel teaching; use explicit timetable exceptions.
+
+## M4b release gate
+
+See [the final integration audit](m4b-release-readiness-audit.md) for exact PR heads, squash/rebase order, conflict resolution, D1–D4 rollout/recovery, configuration, dependency findings and manual acceptance. Production is NO-GO until those gates are cleared on the merged integration. No hosted rollout was performed by the audit.
