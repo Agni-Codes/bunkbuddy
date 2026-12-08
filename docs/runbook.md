@@ -1,5 +1,7 @@
 # BunkBuddy runbook
 
+The root [BunkBuddy_Codex_Build_Spec.md](../BunkBuddy_Codex_Build_Spec.md) is the master source of truth. Its §14.1 records the milestone baseline and open PR dependency order. This runbook supplies operational procedures; substantive requirement changes belong in the reviewed specification.
+
 ## Local verification
 
 Use Node 24 and pnpm 11.25.0. From the repository root, run:
@@ -67,9 +69,9 @@ Completed on December 5, 2026, Asia/Calcutta.
 
 ## Milestone releases
 
-Release M0 as `v0.1.0` only after the rollback drill, passing CI, and a healthy production deployment. This closes M0. M1 then implements the pure TypeScript calculation engine in `packages/core`, with the spec's test vectors, 100% line coverage, and planner comparison against brute force. M1 ends at `v0.2.0`.
+M0 is complete. [v0.1.0](https://github.com/Agni-Codes/bunkbuddy/releases/tag/v0.1.0) was published at `0b865b424c04fde8ffec340572929f10740bfe20` after the rollback drill and passing checks. M1's implementation is in open PR #10; the academic update is in #11, and M2 is in #12 as of December 5, 2026. Close their review, release and hosted acceptance steps in the order documented in [BunkBuddy_Codex_Build_Spec.md](../BunkBuddy_Codex_Build_Spec.md). M1 ends at `v0.2.0` and M2 at `v0.3.0`.
 
-The checked-in **Prepare milestone release** workflow uses `RELEASE_PLEASE_TOKEN`. That repository secret was absent when M0 was closed. For this release, update `version.txt` and `CHANGELOG.md` through a PR, merge after required checks, and publish the GitHub Release at that exact verified merge commit. Verify the tag resolves to it.
+The checked-in **Prepare milestone release** workflow uses `RELEASE_PLEASE_TOKEN`. That repository secret was absent when M0 was closed, so M0 was published through GitHub at its verified merge commit. If automation remains unconfigured for a future milestone, update `version.txt` and `CHANGELOG.md` through a PR, merge after required checks, and publish the GitHub Release at that exact verified merge commit. Verify the tag resolves to it.
 
 For future automated releases, the owner can configure the existing workflow's token with contents, pull-request, and issue write access so release PRs trigger CI. Run **Prepare milestone release** on main with the milestone version, review and merge its release PR after CI, then rerun the workflow to publish.
 

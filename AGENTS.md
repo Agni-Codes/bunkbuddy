@@ -1,6 +1,7 @@
 # BunkBuddy contribution instructions
 
-- Read the full BunkBuddy v2 build spec before writing code. Treat it as the source of truth and call out any disagreement in the PR description.
+- Read the root [BunkBuddy_Codex_Build_Spec.md](BunkBuddy_Codex_Build_Spec.md) fully before writing code. It is the master source of truth. Call out any disagreement in the PR description.
+- Resume from §14.1 and verify current PR/release status. M0 is already complete; the bootstrap prompt is historical. Preserve existing implementation and provisional academic-rule provenance.
 - Work one milestone at a time, with one small PR per task. CI must pass before merge.
 - For each `TODO(owner)`, use a clearly named configuration placeholder and list it in the PR.
 - Keep secrets, credentials, real HARs and raw portal HTML out of Git. Keep passwords, tokens, cookies and sync request bodies out of logs.
