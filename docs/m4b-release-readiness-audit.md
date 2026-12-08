@@ -37,7 +37,7 @@ Remediation reuses #14's actual App layout, CSS, icons, preferences, preview scr
 
 Settings now opens in M3 appearance/account chrome, with the existing rules editor revealed explicitly as advanced configuration. Schema validation, editable weights/boundaries/MOOC/SEGC-V, provenance and revision-aware persistence remain. A generation/identity guard prevents delayed loads/saves from repopulating another account or signed-out editor state. A failed saved-rule read keeps saving disabled and offers retry.
 
-Integration tests also caught and fixed short-window sidebar overflow after adding real routes, and a lazy-navigation transition that could leave the previous route's controls underneath the new heading. Navigation remains reachable, and keyed route boundaries show loading state during lazy transitions.
+Integration tests also caught and fixed short-window sidebar overflow and signed-in narrow/tablet header overflow after adding real routes/account actions, and a lazy-navigation transition that could leave the previous route's controls underneath the new heading. Navigation remains reachable, and keyed route boundaries show loading state during lazy transitions.
 
 ## 3. Merge simulation and exact release sequence
 
@@ -108,7 +108,7 @@ Recovery:
 - Prefer a forward fix and a D4-compatible API once real records exist. Stop uploads/extraction/reviews while reconciling inconsistent deployment versions.
 - Back up Postgres and private originals together, including their identity/checksum manifest. Rehearse restore and define backup expiry.
 - Schema down scripts are destructive development tools, not a production application rollback. On an empty disposable database, reverse D4 → D3 → D2 → D1; the new audit test verifies reversal and rebuild while M2 remains.
-- D4 refuses existing family/comparison/history/withdrawn-event state; D3 refuses extraction/events; D2 refuses source/import/object data and requires Storage API cleanup first. D1 has no data-emptiness guard and must never be run over retained user data. Never add CASCADE to force these scripts.
+- D4 refuses existing family/comparison/non-baseline-history/withdrawn-event state (D3 baseline snapshots alone are permitted); D3 refuses extraction/events; D2 refuses source/import/object data and requires Storage API cleanup first. D1 has no data-emptiness guard and must never be run over retained user data. Never add CASCADE to force these scripts.
 - UI rollback alone is possible while preserving the D4-aware API and data. Do not deploy an older P3 deletion route that cannot confirm D3/D4 dependencies.
 
 Hosted state, actual migration history, policies, backups and Auth URLs were intentionally not inspected.

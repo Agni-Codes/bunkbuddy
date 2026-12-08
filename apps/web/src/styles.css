@@ -2076,3 +2076,23 @@ select {
 .account-summary {
   padding: 26px;
 }
+
+@media (max-width: 360px) {
+  /* The page h1 supplies the route name; keep every account/search action reachable. */
+  .breadcrumbs > span {
+    display: none;
+  }
+  .topbar {
+    gap: 8px;
+  }
+}
+
+@media (min-width: 761px) and (max-width: 1100px) {
+  .breadcrumb-workspace,
+  .breadcrumbs > svg {
+    display: none;
+  }
+  .topbar-actions {
+    gap: 4px;
+  }
+}

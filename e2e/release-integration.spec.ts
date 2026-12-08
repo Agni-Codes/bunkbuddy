@@ -276,6 +276,21 @@ test("mobile routes share M3 navigation/theme and saved-rule load errors fail cl
     path: "test-results/audit-settings-mobile.png",
     fullPage: true,
   });
+  for (const width of [320, 768]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const path of ["/", "/settings", "/timetable", "/calendar"]) {
+      await page.goto(backend.url + path);
+      await expect(
+        page.getByRole("button", { name: "Sign out", exact: true }),
+      ).toBeVisible();
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+        path + " signed in at " + width,
+      ).toBe(true);
+    }
+  }
 });
 
 test("email sign-in requests preserve each private route as the PKCE redirect", async ({
