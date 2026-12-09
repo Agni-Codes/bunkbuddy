@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add M4b P1 timetable foundation: scoped sections, versions, entries and recurring exceptions, revision-checked writes, append-only history, shared validation and database isolation/rollback tests.
+
 - Start M3 with a premium cream/charcoal academic dashboard, collapsible sidebar, responsive navigation, GPA charts, subject tables and keyboard search.
 - Add persisted appearance controls, reduced-motion support, session targets and activity while retaining the Supabase academic rules editor. The owner-requested restrained visual direction supersedes the earlier mascot and pink theme.
 
