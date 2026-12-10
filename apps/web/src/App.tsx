@@ -6,26 +6,43 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { AccountProvider, useAccount } from "./timetable/Account";
-import { supabase } from "./lib/supabase";
+import { useAccount } from "./timetable/AccountContext";
 import { demoSubjects } from "./demo";
 import {
   defaultPreferences,
   readPreferences,
   type Preferences,
 } from "./preferences";
-import {
-  AttendanceScreen,
-  Dashboard,
-  Gallery,
-  MarksScreen,
-  TargetEditor,
-  type Activity,
-} from "./screens/AcademicScreens";
+import type { Activity } from "./screens/AcademicScreens";
 import { Icon, type IconName } from "./ui/Icon";
 import "./styles.css";
 
+const Dashboard = lazy(() =>
+  import("./screens/AcademicScreens").then((module) => ({
+    default: module.Dashboard,
+  })),
+);
+const AttendanceScreen = lazy(() =>
+  import("./screens/AcademicScreens").then((module) => ({
+    default: module.AttendanceScreen,
+  })),
+);
+const Gallery = lazy(() =>
+  import("./screens/AcademicScreens").then((module) => ({
+    default: module.Gallery,
+  })),
+);
+const MarksScreen = lazy(() =>
+  import("./screens/AcademicScreens").then((module) => ({
+    default: module.MarksScreen,
+  })),
+);
+const TargetEditor = lazy(() =>
+  import("./screens/AcademicScreens").then((module) => ({
+    default: module.TargetEditor,
+  })),
+);
+const AccountWorkspace = lazy(() => import("./timetable/AccountWorkspace"));
 const Timetable = lazy(() => import("./timetable/Timetable"));
 const AcademicSettings = lazy(() => import("./AcademicSettings"));
 const navigation: {
@@ -253,7 +270,7 @@ function CommandPalette({ open, close }: { open: boolean; close: () => void }) {
 }
 
 function SharedWorkspace() {
-  const { user } = useAccount();
+  const { user, signOut } = useAccount();
   const [signOutError, setSignOutError] = useState("");
   const [preferences, setPreferences] = useState<Preferences>(() =>
     typeof window === "undefined" ? defaultPreferences : readPreferences(),
@@ -596,8 +613,8 @@ function SharedWorkspace() {
                 onClick={async () => {
                   setSignOutError("");
                   try {
-                    const result = await supabase?.auth.signOut();
-                    if (result?.error) setSignOutError(result.error.message);
+                    const error = await signOut();
+                    if (error) setSignOutError(error);
                   } catch {
                     setSignOutError("Unable to sign out. Please try again.");
                   }
@@ -681,7 +698,11 @@ function SharedWorkspace() {
           )}
           <Suspense
             key={location.pathname}
-            fallback={<p role="status">Loading workspace…</p>}
+            fallback={
+              <p role="status" className="route-loading">
+                Loading workspace…
+              </p>
+            }
           >
             <Routes>
               <Route path="/timetable" element={<Timetable />} />
@@ -764,23 +785,22 @@ function SharedWorkspace() {
 }
 
 export function App() {
-  const [cache] = useState(
-    () =>
-      new QueryClient({
-        defaultOptions: {
-          queries: {
-            retry: false,
-            staleTime: 10_000,
-            refetchOnWindowFocus: true,
-          },
-        },
-      }),
-  );
+  if (
+    !import.meta.env.VITE_SUPABASE_URL ||
+    !import.meta.env.VITE_SUPABASE_ANON_KEY
+  )
+    return <SharedWorkspace />;
   return (
-    <QueryClientProvider client={cache}>
-      <AccountProvider>
+    <Suspense
+      fallback={
+        <main className="main-content" role="status">
+          Loading your workspace…
+        </main>
+      }
+    >
+      <AccountWorkspace>
         <SharedWorkspace />
-      </AccountProvider>
-    </QueryClientProvider>
+      </AccountWorkspace>
+    </Suspense>
   );
 }
