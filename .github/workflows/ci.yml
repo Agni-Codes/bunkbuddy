@@ -62,7 +62,13 @@ jobs:
         with:
           name: web-dist
           path: apps/web/dist
-      - run: pnpm exec lhci autorun --collect.settings.saveAssets=true
+      # Use the same lockfile-selected browser as local and end-to-end tests.
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Lighthouse with the locked Chromium build
+        run: |
+          export CHROME_PATH="$(node -e 'process.stdout.write(require("@playwright/test").chromium.executablePath())')"
+          "$CHROME_PATH" --version
+          pnpm exec lhci autorun --collect.settings.saveAssets=true
       - uses: actions/upload-artifact@v7
         if: always()
         with:
