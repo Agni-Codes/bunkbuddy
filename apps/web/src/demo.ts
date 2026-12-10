@@ -92,8 +92,4 @@ export const demoComponents = initial.assessments.theory.components.map(
   }),
 );
 export const demoMarks = marksDistribution(demoComponents);
-export const percent = new Intl.NumberFormat("en", {
-  style: "percent",
-  maximumFractionDigits: 1,
-});
-export const number = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
+export { percent, number } from "./displayNumbers";
