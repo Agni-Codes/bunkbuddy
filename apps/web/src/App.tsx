@@ -186,10 +186,18 @@ function CommandPalette({ open, close }: { open: boolean; close: () => void }) {
     })),
   ].filter((item) => item.label.toLowerCase().includes(query.toLowerCase()));
   useEffect(() => {
+    const element = dialog.current;
+    const previousFocus = document.activeElement;
     if (open) {
       setQuery("");
-      dialog.current?.showModal();
-    } else dialog.current?.close();
+      element?.showModal();
+      element?.querySelector<HTMLInputElement>("input")?.focus();
+    } else element?.close();
+    return () => {
+      element?.close();
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected)
+        previousFocus.focus();
+    };
   }, [open]);
   return (
     <dialog
@@ -215,7 +223,6 @@ function CommandPalette({ open, close }: { open: boolean; close: () => void }) {
       <label className="search-field">
         <Icon name="search" />
         <input
-          autoFocus
           aria-label="Search pages and subjects"
           placeholder="Search pages or subjects…"
           value={query}
@@ -260,7 +267,10 @@ function SharedWorkspace() {
     { id: 0, text: "Preview workspace opened", time: "Just now" },
   ]);
   const eventId = useRef(0);
+  const previousUserId = useRef(user?.id);
   useEffect(() => {
+    if (previousUserId.current === user?.id) return;
+    previousUserId.current = user?.id;
     setTarget(8.5);
     eventId.current = 0;
     setActivity([
@@ -746,7 +756,9 @@ function SharedWorkspace() {
           {storageMessage && <p role="status">{storageMessage}</p>}
         </main>
       </div>
-      <CommandPalette open={searching} close={() => setSearching(false)} />
+      {searching && (
+        <CommandPalette open={searching} close={() => setSearching(false)} />
+      )}
     </div>
   );
 }

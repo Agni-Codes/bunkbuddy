@@ -8,6 +8,7 @@ test("command palette searches subjects and navigates with the keyboard", async 
   await page.keyboard.press("Control+k");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("textbox")).toBeFocused();
   await dialog.getByRole("textbox").fill("physics");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
@@ -15,10 +16,16 @@ test("command palette searches subjects and navigates with the keyboard", async 
   await expect(
     page.getByRole("heading", { name: "Attendance", exact: true }),
   ).toBeFocused();
+  const search = page.getByRole("button", {
+    name: "Search pages and subjects",
+  });
+  await search.focus();
   await page.keyboard.press("Control+k");
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("textbox")).toHaveValue("");
   await page.keyboard.press("Escape");
   await expect(dialog).not.toBeVisible();
+  await expect(search).toBeFocused();
 });
 
 test("appearance preferences persist and system reduced motion takes priority", async ({
