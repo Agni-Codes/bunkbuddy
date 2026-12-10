@@ -222,7 +222,9 @@ function CommandPalette({ open, close }: { open: boolean; close: () => void }) {
       className="command-dialog"
       aria-labelledby="command-title"
       onCancel={close}
-      onClose={close}
+      onClose={() => {
+        if (!dialog.current?.open) close();
+      }}
       onClick={(event) => {
         if (event.target === dialog.current) close();
       }}
