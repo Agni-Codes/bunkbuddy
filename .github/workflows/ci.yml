@@ -67,6 +67,8 @@ jobs:
       - name: Lighthouse with the locked Chromium build
         run: |
           export CHROME_PATH="$(node -e 'process.stdout.write(require("@playwright/test").chromium.executablePath())')"
+          # Keep sandboxing enabled when Ubuntu restricts unprivileged namespaces.
+          sudo install -o root -g root -m 4755 "$(dirname "$CHROME_PATH")/chrome_sandbox" "$(dirname "$CHROME_PATH")/chrome-sandbox"
           "$CHROME_PATH" --version
           pnpm exec lhci autorun --collect.settings.saveAssets=true
       - uses: actions/upload-artifact@v7
