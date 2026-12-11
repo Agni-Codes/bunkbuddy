@@ -6,26 +6,43 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { AccountProvider, useAccount } from "./timetable/Account";
-import { supabase } from "./lib/supabase";
+import { useAccount } from "./timetable/AccountContext";
 import { demoSubjects } from "./demo";
 import {
   defaultPreferences,
   readPreferences,
   type Preferences,
 } from "./preferences";
-import {
-  AttendanceScreen,
-  Dashboard,
-  Gallery,
-  MarksScreen,
-  TargetEditor,
-  type Activity,
-} from "./screens/AcademicScreens";
+import type { Activity } from "./screens/AcademicScreens";
 import { Icon, type IconName } from "./ui/Icon";
 import "./styles.css";
 
+const Dashboard = lazy(() =>
+  import("./screens/AcademicScreens").then((module) => ({
+    default: module.Dashboard,
+  })),
+);
+const AttendanceScreen = lazy(() =>
+  import("./screens/AcademicScreens").then((module) => ({
+    default: module.AttendanceScreen,
+  })),
+);
+const Gallery = lazy(() =>
+  import("./screens/AcademicScreens").then((module) => ({
+    default: module.Gallery,
+  })),
+);
+const MarksScreen = lazy(() =>
+  import("./screens/AcademicScreens").then((module) => ({
+    default: module.MarksScreen,
+  })),
+);
+const TargetEditor = lazy(() =>
+  import("./screens/AcademicScreens").then((module) => ({
+    default: module.TargetEditor,
+  })),
+);
+const AccountWorkspace = lazy(() => import("./timetable/AccountWorkspace"));
 const Timetable = lazy(() => import("./timetable/Timetable"));
 const AcademicSettings = lazy(() => import("./AcademicSettings"));
 const navigation: {
@@ -186,10 +203,18 @@ function CommandPalette({ open, close }: { open: boolean; close: () => void }) {
     })),
   ].filter((item) => item.label.toLowerCase().includes(query.toLowerCase()));
   useEffect(() => {
+    const element = dialog.current;
+    const previousFocus = document.activeElement;
     if (open) {
       setQuery("");
-      dialog.current?.showModal();
-    } else dialog.current?.close();
+      element?.showModal();
+      element?.querySelector<HTMLInputElement>("input")?.focus();
+    } else element?.close();
+    return () => {
+      element?.close();
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected)
+        previousFocus.focus();
+    };
   }, [open]);
   return (
     <dialog
@@ -197,7 +222,9 @@ function CommandPalette({ open, close }: { open: boolean; close: () => void }) {
       className="command-dialog"
       aria-labelledby="command-title"
       onCancel={close}
-      onClose={close}
+      onClose={() => {
+        if (!dialog.current?.open) close();
+      }}
       onClick={(event) => {
         if (event.target === dialog.current) close();
       }}
@@ -215,7 +242,6 @@ function CommandPalette({ open, close }: { open: boolean; close: () => void }) {
       <label className="search-field">
         <Icon name="search" />
         <input
-          autoFocus
           aria-label="Search pages and subjects"
           placeholder="Search pages or subjects…"
           value={query}
@@ -246,7 +272,7 @@ function CommandPalette({ open, close }: { open: boolean; close: () => void }) {
 }
 
 function SharedWorkspace() {
-  const { user } = useAccount();
+  const { user, signOut } = useAccount();
   const [signOutError, setSignOutError] = useState("");
   const [preferences, setPreferences] = useState<Preferences>(() =>
     typeof window === "undefined" ? defaultPreferences : readPreferences(),
@@ -260,7 +286,10 @@ function SharedWorkspace() {
     { id: 0, text: "Preview workspace opened", time: "Just now" },
   ]);
   const eventId = useRef(0);
+  const previousUserId = useRef(user?.id);
   useEffect(() => {
+    if (previousUserId.current === user?.id) return;
+    previousUserId.current = user?.id;
     setTarget(8.5);
     eventId.current = 0;
     setActivity([
@@ -586,8 +615,8 @@ function SharedWorkspace() {
                 onClick={async () => {
                   setSignOutError("");
                   try {
-                    const result = await supabase?.auth.signOut();
-                    if (result?.error) setSignOutError(result.error.message);
+                    const error = await signOut();
+                    if (error) setSignOutError(error);
                   } catch {
                     setSignOutError("Unable to sign out. Please try again.");
                   }
@@ -671,7 +700,11 @@ function SharedWorkspace() {
           )}
           <Suspense
             key={location.pathname}
-            fallback={<p role="status">Loading workspace…</p>}
+            fallback={
+              <p role="status" className="route-loading">
+                Loading workspace…
+              </p>
+            }
           >
             <Routes>
               <Route path="/timetable" element={<Timetable />} />
@@ -746,29 +779,30 @@ function SharedWorkspace() {
           {storageMessage && <p role="status">{storageMessage}</p>}
         </main>
       </div>
-      <CommandPalette open={searching} close={() => setSearching(false)} />
+      {searching && (
+        <CommandPalette open={searching} close={() => setSearching(false)} />
+      )}
     </div>
   );
 }
 
 export function App() {
-  const [cache] = useState(
-    () =>
-      new QueryClient({
-        defaultOptions: {
-          queries: {
-            retry: false,
-            staleTime: 10_000,
-            refetchOnWindowFocus: true,
-          },
-        },
-      }),
-  );
+  if (
+    !import.meta.env.VITE_SUPABASE_URL ||
+    !import.meta.env.VITE_SUPABASE_ANON_KEY
+  )
+    return <SharedWorkspace />;
   return (
-    <QueryClientProvider client={cache}>
-      <AccountProvider>
+    <Suspense
+      fallback={
+        <main className="main-content" role="status">
+          Loading your workspace…
+        </main>
+      }
+    >
+      <AccountWorkspace>
         <SharedWorkspace />
-      </AccountProvider>
-    </QueryClientProvider>
+      </AccountWorkspace>
+    </Suspense>
   );
 }

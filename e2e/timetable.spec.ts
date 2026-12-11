@@ -283,6 +283,13 @@ test("M3 navigation, account and theme stay shared with the saved timetable", as
 }) => {
   await workspace(page, backend, "9");
   await newClass(page, "Synthetic shared-shell class");
+  await page.getByRole("button", { name: "Search pages and subjects" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(
+    page.getByRole("textbox", { name: "Search pages and subjects" }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByRole("main")).toHaveCount(1);
   await expect(
     page.getByRole("navigation", { name: "Main navigation" }),

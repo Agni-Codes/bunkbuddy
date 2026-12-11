@@ -1,6 +1,4 @@
 import {
-  createContext,
-  useContext,
   useEffect,
   useRef,
   useState,
@@ -11,10 +9,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { type User } from "@supabase/supabase-js";
 import { supabase } from "../lib/supabase";
 
-const AccountContext = createContext<{ user: User | null; loading: boolean }>({
-  user: null,
-  loading: true,
-});
+import { AccountContext } from "./AccountContext";
+export { useAccount } from "./AccountContext";
+
 export function AccountProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<{ user: User | null; loading: boolean }>({
     user: null,
@@ -43,10 +40,19 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     };
   }, [cache]);
   return (
-    <AccountContext.Provider value={state}>{children}</AccountContext.Provider>
+    <AccountContext.Provider
+      value={{
+        ...state,
+        signOut: async () => {
+          const result = await supabase?.auth.signOut();
+          return result?.error?.message ?? null;
+        },
+      }}
+    >
+      {children}
+    </AccountContext.Provider>
   );
 }
-export const useAccount = () => useContext(AccountContext);
 export function AccountGate() {
   const [email, setEmail] = useState(""),
     [message, setMessage] = useState(""),

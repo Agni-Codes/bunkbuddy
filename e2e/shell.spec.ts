@@ -8,6 +8,7 @@ test("command palette searches subjects and navigates with the keyboard", async 
   await page.keyboard.press("Control+k");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("textbox")).toBeFocused();
   await dialog.getByRole("textbox").fill("physics");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
@@ -15,10 +16,16 @@ test("command palette searches subjects and navigates with the keyboard", async 
   await expect(
     page.getByRole("heading", { name: "Attendance", exact: true }),
   ).toBeFocused();
+  const search = page.getByRole("button", {
+    name: "Search pages and subjects",
+  });
+  await search.focus();
   await page.keyboard.press("Control+k");
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("textbox")).toHaveValue("");
   await page.keyboard.press("Escape");
   await expect(dialog).not.toBeVisible();
+  await expect(search).toBeFocused();
 });
 
 test("appearance preferences persist and system reduced motion takes priority", async ({
@@ -41,10 +48,15 @@ test("appearance preferences persist and system reduced motion takes priority", 
 test("responsive dashboard and key screens remain readable", async ({
   page,
 }) => {
+  async function ready() {
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.locator(".route-loading")).toHaveCount(0);
+  }
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.setViewportSize({ width: 1440, height: 1080 });
   await page.goto("/");
+  await ready();
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({
     path: "test-results/m3-desktop.png",
@@ -68,6 +80,7 @@ test("responsive dashboard and key screens remain readable", async ({
       "/dev/ui",
     ]) {
       await page.goto(route);
+      await ready();
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -78,14 +91,17 @@ test("responsive dashboard and key screens remain readable", async ({
   }
   for (const route of ["attendance", "marks", "settings", "planner"]) {
     await page.goto(`/${route}`);
+    await ready();
     await page.screenshot({
       path: `test-results/m3-${route}.png`,
       fullPage: true,
     });
   }
   await page.goto("/settings");
+  await ready();
   await page.getByLabel("Theme", { exact: true }).selectOption("dark");
   await page.goto("/");
+  await ready();
   await page.screenshot({ path: "test-results/m3-dark.png", fullPage: true });
   expect(errors).toEqual([]);
 });

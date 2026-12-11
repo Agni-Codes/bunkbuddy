@@ -2037,3 +2037,8 @@ select {
     gap: 4px;
   }
 }
+
+/* Reserve the first screen while route code loads to avoid moving the footer. */
+.route-loading {
+  min-height: 400px;
+}

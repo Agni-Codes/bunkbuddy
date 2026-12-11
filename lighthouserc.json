@@ -33,7 +33,8 @@
         "max-potential-fid": [
           "error",
           {
-            "maxNumericValue": 100
+            "maxNumericValue": 100,
+            "aggregationMethod": "pessimistic"
           }
         ]
       }
