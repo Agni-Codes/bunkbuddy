@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Repair M3/M4b integration with one shared shell/account/theme across Overview, timetable, calendar and advanced academic rules; preserve rule validation/persistence and guard late account responses. Audit ordered migrations/recovery and apply scoped development-tool security fixes without hosted changes.
+- Finish remaining release hardening on the already-merged M3/M4b workspace: guard late academic-rule responses, share Settings account access, add aggregate database/runtime/browser checks and scoped tooling patches, and refresh merged-state release documentation. Preserve #26 startup safeguards and all Lighthouse budgets; no new migration or hosted rollout.
 
 - Add M4b P6 unified Today/Week/Month calendar with timetable recurrence, cancellations/rescheduling, accepted/revised academic dates, conservative alias grouping, private evidence, explicit exam labels and accessible responsive views. No new migration or hosted rollout.
 

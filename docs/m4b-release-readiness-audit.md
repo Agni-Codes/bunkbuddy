@@ -1,85 +1,43 @@
 # M4b final integration and release-readiness audit
 
-Audit date: 8 December 2026. Scope: PRs #13–#19 and #24 at the recorded heads below. This audit is not a new feature milestone.
+Original audit: December 8, 2026. Integration status refreshed December 12, 2026 (Asia/Calcutta) against main 862a4eb37c772726c62f5b185fcce8ee83090ad0. This is audit remediation, not a new feature milestone.
 
-**Release assessment: NO-GO for production.** Local remediation and CI can establish code readiness. They cannot establish hosted Auth/Storage acceptance, a validated Linux container, approved resource/retention configuration or a safe merged release. No hosted Supabase access, migration, deployment, PR merge, closure or retarget is authorized or performed.
+**Production assessment: NO-GO until hosted acceptance and deployment gates are completed.** Repository integration through #24 is merged. This PR's remaining hardening requires current-head CI and owner review; it performs no PR merge, hosted Supabase access/change, migration application or deployment.
 
-## 1. Exact dependency graph
+## 1. Current merged dependency graph
 
-Current main: 7c93b2ce89af3e9bbd4132e5a9a553283be5d0ff. M1 (#10) and M2 (#12, including the academic-rule work) are already in main; do not replay them.
+M1 (#10) and M2 (#12, including the academic-rule work) are already merged. Do not replay them. The canonical specification is BunkBuddy_Codex_Build_Spec.md; retain its provisional academic-rule provenance.
 
-| PR                | Current base branch              | Current head branch              | Audited head                             | Finding                                                                                                   |
-| ----------------- | -------------------------------- | -------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| #13               | main                             | Agni-Codes-patch-1               | 1ed96c855dda9e8fa12cbfbc10dd5575847c24c1 | Canonical specification/docs; CHANGELOG conflict already exists. Its merge base is 0b865b4, before M1/M2. |
-| #14               | main                             | feat/m3-design-shell             | 52fabac581ef74a8bd485968e5cce803d00943f6 | Actual premium M3 shell and explicitly labelled sample academic screens.                                  |
-| #15               | main                             | feat/m4b-p1-timetable-foundation | 43d0ec26c66f77b1a5ca937d296881d6101b6528 | D1 foundation; forked from current main.                                                                  |
-| #16               | feat/m4b-p1-timetable-foundation | feat/m4b-p2-manual-timetable     | 86c62e99f376219095cdabebf49f97fcbc754504 | P2 UI; creates a separate timetable shell.                                                                |
-| #17               | feat/m4b-p2-manual-timetable     | feat/m4b-p3-sources-csv          | cf8c4734a07e238e4e22f2fba6f5d82506be1874 | D2, academic API, private originals and CSV.                                                              |
-| #18               | feat/m4b-p3-sources-csv          | feat/m4b-p4-calendar-review      | 515e4691c8391eb6efb26c970e166cb75e80d310 | D3 extraction/review, evidence and accepted events.                                                       |
-| #19               | feat/m4b-p4-calendar-review      | feat/m4b-p5-calendar-reimport    | 22d30b560a8ca5112032ab214189d4814885575f | D4 revised-source comparison/history; two commits, including CI timing correction.                        |
-| #24               | feat/m4b-p5-calendar-reimport    | feat/m4b-p6-unified-calendar     | b2a0a2e70480ac604749659a2e75470618d84162 | P6 projection/calendar; does not contain #14.                                                             |
-| Audit remediation | feat/m4b-p6-unified-calendar     | fix/m4b-release-integration      | See this PR                              | Actual M3 shell integrated with P1–P6; settings/auth race guards and scoped tooling fixes.                |
+| PR                                                     | Scope                        | Current state                               | Squash commit                            |
+| ------------------------------------------------------ | ---------------------------- | ------------------------------------------- | ---------------------------------------- |
+| [#13](https://github.com/Agni-Codes/bunkbuddy/pull/13) | Canonical specification      | Merged                                      | 4d1aad76e5cdf799a65b3640956970149af80f2d |
+| [#14](https://github.com/Agni-Codes/bunkbuddy/pull/14) | M3 premium shell             | Merged                                      | 03777f5a5c38c331dcddf824e9a4085e7857ebcc |
+| [#15](https://github.com/Agni-Codes/bunkbuddy/pull/15) | P1 / D1                      | Merged                                      | 5dd9f2145c5f0e3215733297972c75ad7fcc8b32 |
+| [#16](https://github.com/Agni-Codes/bunkbuddy/pull/16) | P2 manual timetable          | Merged                                      | 3fce6ff021054f37bb4ac4a8a2a392bd2227af82 |
+| [#17](https://github.com/Agni-Codes/bunkbuddy/pull/17) | P3 / D2 sources and CSV      | Merged                                      | c340ad6e0c51a2f58f5297eb2bd2e0d7f7425c3f |
+| [#18](https://github.com/Agni-Codes/bunkbuddy/pull/18) | P4 / D3 extraction review    | Merged                                      | 7e7c8ee5189b12d6d59327152f4f45c2cc6f5568 |
+| [#19](https://github.com/Agni-Codes/bunkbuddy/pull/19) | P5 / D4 re-import            | Merged                                      | 0bd35c5410f7a551b2e0f564d183d664153dc82c |
+| [#24](https://github.com/Agni-Codes/bunkbuddy/pull/24) | P6 unified calendar          | Merged                                      | 862a4eb37c772726c62f5b185fcce8ee83090ad0 |
+| [#26](https://github.com/Agni-Codes/bunkbuddy/pull/26) | Startup/Lighthouse hardening | Merged                                      | c34f4080e50fddf5c26c07bef1ace8daa6665c95 |
+| [#25](https://github.com/Agni-Codes/bunkbuddy/pull/25) | Remaining audit hardening    | Rebased for review; not merged by this task | See current PR head/checks               |
 
-All eight requested PRs were open/unmerged at audit. Existing branch relationships are unchanged. The repository allows **squash merge only**; merge commits and rebase merging are disabled.
+The original December 8 graph recorded #13–#19/#24 as open and #24 as missing M3. Those were historical findings, superseded by the merged sequence above. Main already contains one professional M3 shell, advanced academic-rule access and the P1–P6 application. Labelled sample Overview/performance data remains distinct from private timetable/calendar/settings records.
 
-No P1–P6 database milestone is absent from #24: the migrations form one sequence, and P6 reuses P1 recurrence rather than replacing it. The integration gap is M3: P2/P6 use a parallel shell, and their App retains the bootstrap Overview. #13's canonical root specification is also absent from the unmerged M4b stack. M3's sample data is preview functionality, not a database-backed student performance dashboard; that distinction must remain visible.
+## 2. Remaining remediation and preserved behavior
 
-## 2. Proven visual and integration defects
+The originally unstyled Overview, standalone Settings page and duplicate timetable/calendar shell have been resolved by the parent merges. PR #25 retains only distinct hardening: shared-account Settings sign-in/summary and redirect, identity/generation guards for in-flight rule saves, abortable/retryable rule loads, scoped dependency patches, production-package boundaries, runtime smoke checks and release regression tests.
 
-The reported screenshots are consistent with #24's source, not merely a stale screenshot or a signed-out fallback:
+Preserve main's single account/query context, root theme, Calendar integration, command-palette focus/StrictMode behavior, lazy screens/account boot, lightweight display formatting and cooperative initial render. Keep all existing numeric budgets and worst-run FID aggregation. The M2 JSON editor, configurable/provisional academic rules and revision-aware persistence remain; structured rule forms are later work.
 
-- App's root route renders the plain bootstrap heading, links and button with no M3 stylesheet/layout.
-- The Settings route mounts AcademicSettings directly outside either shell.
-- The JSON editor itself is intentional M2 functionality. Canonical specification section 6.9 explicitly retains validated personal JSON overrides and defers structured forms. Replacing or removing it would lose functionality.
-- P6 WorkspaceShell is the P2 shell, not #14's M3 application shell.
+## 3. Completed parent integration and current rebase provenance
 
-Remediation reuses #14's actual App layout, CSS, icons, preferences, preview screens and tests. It adds Timetable and Calendar to that one navigation, one topbar and one theme/account/query context. M4b WorkspaceShell becomes a content-only adapter. Overview retains labelled sample metrics; real timetable/calendar/settings data never gets replaced by those samples.
+The owner has completed #13 → #14 → #15 → #16 → #17 → #18 → #19 → #24, with #26 startup hardening merged before the later M4b integrations. These merges are prerequisites already satisfied, not instructions to restart that sequence.
 
-Settings now opens in M3 appearance/account chrome, with the existing rules editor revealed explicitly as advanced configuration. Schema validation, editable weights/boundaries/MOOC/SEGC-V, provenance and revision-aware persistence remain. A generation/identity guard prevents delayed loads/saves from repopulating another account or signed-out editor state. A failed saved-rule read keeps saving disabled and offers retry.
+For #25, the audited original parent cut is b2a0a2e70480ac604749659a2e75470618d84162. Its own original commits are fe49c60872890d11d026438cc45dc090e6bb3c97 and 66ea3045047eeeaed556d8c35d5de74093c0e11a. Replay only that range onto current main with rebase --onto; exclude all parent commits and migrations.
 
-Integration tests also caught and fixed short-window sidebar overflow and signed-in narrow/tablet header overflow after adding real routes/account actions, and a lazy-navigation transition that could leave the previous route's controls underneath the new heading. Navigation remains reachable, and keyed route boundaries show loading state during lazy transitions.
+Conflict resolution preserves current main's specification/docs, App rendering/performance safeguards, provider/context split, theme and existing browser assertions. Redundant M3 asset copies and appearance bridges are not reintroduced. Regenerate any lockfile conflict with pnpm install after resolving manifests; never hand-merge it. Retarget only #25 to main and use exact force-with-lease protection for its branch update. No other PR is changed.
 
-## 3. Merge simulation and exact release sequence
-
-These are future owner actions, not actions performed in this audit.
-
-Read-only git merge-tree simulations found:
-
-- Current main + #13: CHANGELOG.md conflict.
-- #13 + #14: CHANGELOG.md conflict.
-- #14 + #15: CHANGELOG.md conflict.
-- #14 + any of #16, #17, #18, #19, #24: conflicts in CHANGELOG.md, apps/web/package.json, apps/web/src/App.test.tsx, apps/web/src/App.tsx and pnpm-lock.yaml.
-
-A clean GitHub mergeability flag for a stacked PR does not prove that it integrates M3: its current base does not contain M3. Fixing only textual conflicts will not detect duplicated chrome or a lost route.
-
-Recommended order: **#13 → #14 → #15 → #16 → #17 → #18 → #19 → #24 → audit remediation**.
-
-1. Update #13 against latest main. Resolve CHANGELOG by preserving the M1/M2/current-main entries and the specification entry. Preserve the exact canonical filename and reviewed provisional-rule wording. Run checks, review and squash merge only when separately authorized.
-2. Update #14 against post-#13 main. Preserve the complete canonical specification/docs and M3 implementation; combine CHANGELOG entries. Test all existing M3 screens before an authorized squash merge.
-3. **Only after both #13 and #14 have reached main, update #15 against that latest main.** Preserve the D1 migration byte-for-byte. Resolve its CHANGELOG entry; rerun M2/D1 tests and the now-present M3 checks. Then the owner may squash merge #15.
-4. Because squash commits have new identities, replay only each child's own commits onto the new main. Record/verify the old cut before every rewrite. Use rebase --onto, not a naive rebase that may replay ancestor migrations.
-5. Update each child, resolve its conflicts, run all checks and review it before the next separately authorized squash merge. Do not update all child heads in parallel.
-6. Finally replay this remediation onto the updated #24 result. It currently ports M3 assets so its isolated preview can be tested; after #14 is in main, keep a single canonical copy and reconcile add/add or App/style conflicts. Retain the integrated route/context bridge and auth safeguards.
-
-| Child to update after parent squash | Old parent cut to exclude                |
-| ----------------------------------- | ---------------------------------------- |
-| #16                                 | 43d0ec26c66f77b1a5ca937d296881d6101b6528 |
-| #17                                 | 86c62e99f376219095cdabebf49f97fcbc754504 |
-| #18                                 | cf8c4734a07e238e4e22f2fba6f5d82506be1874 |
-| #19                                 | 515e4691c8391eb6efb26c970e166cb75e80d310 |
-| #24                                 | 22d30b560a8ca5112032ab214189d4814885575f |
-| Audit remediation                   | b2a0a2e70480ac604749659a2e75470618d84162 |
-
-For example, after #15 is squash-merged, replay #16 with: git rebase --onto origin/main 43d0ec26c66f77b1a5ca937d296881d6101b6528 feat/m4b-p2-manual-timetable. Re-read remote heads first, keep recovery refs and use force-with-lease only for an explicitly approved branch update. Repeat with the recorded cuts. No existing PR is retargeted in this audit.
-
-Conflict-resolution rules:
-
-- App: retain M3 layout/routes and add only the package's available real route; never choose the bootstrap App wholesale. Do not import Calendar before P6 exists.
-- package.json: retain M3 Tailwind tools and P2 Query/Zod dependencies. Keep reviewed security pins at final reconciliation.
-- pnpm-lock.yaml: regenerate with the pinned pnpm version after resolving manifests; never combine lockfile conflict markers manually.
-- App.test/e2e: test the real shared shell, account-backed views and explicit preview labels; do not restore assertions for the old bare root.
-- CHANGELOG/runbook/spec: retain every package entry and canonical references. Review automatically merged runbook append sections too.
-- AcademicSettings/main.tsx: automatic textual merges still require singleton auth, PKCE, route redirects, private-state clearing and editor persistence tests.
+LHCI is pinned to the reviewed 0.16.1 patch; both this patch and main's 0.16.0 resolve Lighthouse 13.6.0. The inherited three-run count, pessimistic aggregation and **100 ms max-potential-FID** assertion remain unchanged. Tool behavior and measured reports must be inspected; a changed behavior requires reporting numbers and stopping, not relaxing a budget.
 
 ## 4. Database, migration and rollback readiness
 
@@ -170,7 +128,7 @@ Baseline lockfile: 11 development advisories (1 critical, 4 high, 6 moderate); p
 
 The existing broad basic-ftp/minimatch tooling overrides are advanced to fixed patches; no additional major range is forced into the legacy glob path. LHCI moves only from 0.16.0 to the verified 0.16.1 upstream patch, which also resolves the pre-existing proxy-agent peer mismatch. All changes are locked and tested; there is no broad pnpm update.
 
-Final development audit: **one moderate advisory**, the legacy glob 7 path; no critical/high/low findings. Production audit remains zero. Keep Lighthouse on trusted local build output, no attacker-controlled cwd/ignore rules or exposed Chrome debugging ports. The reviewed chrome-launcher/rimraf cleanup path does not supply the vulnerable absolute-ignore option; this is a narrowed exposure assessment, not a guarantee that glob 7 is generally safe. An upstream LHCI/launcher update or reviewed backport is preferable; a major launcher/glob override needs separate compatibility testing. Owner acceptance or upstream resolution remains explicit.
+Dependency audit rechecked on December 12, 2026: **one moderate advisory**, the legacy glob 7 path; no critical/high/low findings. Production audit remains zero. Keep Lighthouse on trusted local build output, no attacker-controlled cwd/ignore rules or exposed Chrome debugging ports. The reviewed chrome-launcher/rimraf cleanup path does not supply the vulnerable absolute-ignore option; this is a narrowed exposure assessment, not a guarantee that glob 7 is generally safe. An upstream LHCI/launcher update or reviewed backport is preferable; a major launcher/glob override needs separate compatibility testing. Owner acceptance or upstream resolution remains explicit.
 
 ## 7. Release acceptance and remaining blockers
 
@@ -189,38 +147,18 @@ Before any production release, repeat these in an approved development project a
 11. Check all routes, one sidebar/topbar, active navigation, keyboard search/drawer/dialogs, reduced motion, theme persistence, loading/error/empty states and 320/390/768/1440 px layouts.
 12. Freeze the reviewed merged main SHA, rerun required CI on that actual integration and record the release tag, image digest, API/frontend versions and recovery owner. Do not infer release readiness from isolated PR CI.
 
-Blockers: outstanding squash/rebase/conflict sequence; unverified hosted migration/Auth/Storage/cleanup acceptance; no Linux container execution here; host resource/egress/retention configuration; explicit scope acceptance for sample Overview; owner decision on the remaining development glob advisory. No new official academic dates/rules, TCS work, live calendar sync or automatic publication is authorized.
+Production blockers: hosted migration/Auth/Storage/cleanup acceptance remains unverified here; Linux container execution is unverified; host resource/egress/retention configuration, sample Overview scope and owner acceptance or upstream resolution of the remaining development glob advisory still require release decisions. The parent squash/rebase chain is complete through #24. No new official academic dates/rules, TCS work, live calendar sync or automatic publication is authorized.
 
 See the PR verification results for lint, types, coverage, browser and Lighthouse evidence. Local tests use real migrated SQL with test-only Auth/Storage transport; they are not presented as hosted Supabase acceptance.
 
-## 8. Local verification evidence
+## 8. Current verification evidence
 
-### Lint
+The rebased local integration passes lint, typecheck, 183 unit/API/database tests in 25 files, production build and the unchanged JavaScript budget. Core line coverage remains 100%; tracked overall lines are 86.49%. All 27 browser tests pass, including shared Settings access, rule persistence/stale-save/sign-out isolation, load retry, private-route email redirects and responsive navigation. Initial JavaScript is 90,331 bytes gzip against the unchanged 180,000-byte limit.
 
-pnpm lint passes.
+Local LHCI 0.16.1 reports max-potential-FID values **16 / 16 / 81 ms**, all within 100 ms. Both CLI versions resolve Lighthouse 13.6.0. A same-report compatibility check confirms identical assertions for the configured no-hash page, including rejection of a synthetic 101 ms FID value by both versions. CLI 0.16.1 distinguishes requested hash routes in URL grouping; the owner explicitly accepted that difference for this task. Do not relax the configured thresholds or worst-run aggregation.
 
-### Typecheck
+The [PR #25 checks](https://github.com/Agni-Codes/bunkbuddy/pull/25/checks) identify the exact pushed head. Remote CI and every Lighthouse value are recorded in the PR verification report. If a remote FID value exceeds 100 ms, rerun that job once and retain/report both attempts; do not alter budgets or configuration.
 
-pnpm typecheck passes.
+Run scripts/check-academic-runtime.mjs against a locally packaged production-only academic API folder using its packaged tsx loader. Its PDF extraction, rendering, offline OCR, API health and exclusion-of-test-sources results are recorded in the PR report. This local packaging/smoke operation is not a service deployment or proof of a production Linux container/hosted Supabase acceptance.
 
-### Unit and database tests
-
-181 tests in 24 files pass, including the four new complete-schema RLS/privilege/replay/recovery checks. Core line coverage remains 100%. The tracked overall line result is approximately 88%; the newly integrated M3 App has extensive browser coverage rather than equivalent Vitest DOM coverage. No coverage exclusions were added to hide that difference.
-
-### Build and JavaScript budget
-
-Production build passes. Initial gzip JavaScript is approximately 100 KB against the existing 180 KB limit; fonts are loaded once by M3.
-
-### Browser
-
-All 26 tests pass, including restored M3 keyboard/responsive tests, P1–P6 real-database workflows and four new integration/auth/rules tests. The last inspected account-card/identity copy changes also pass the affected integration tests.
-
-### Lighthouse
-
-All configured aggregate assertions pass on three public Overview runs, with performance/accessibility scores 100/100. Median LCP is about 755 ms, CLS about 0.00035 and the legacy input-latency proxy 93 ms (one run was 107 ms; the configured aggregate passes). This is not an authenticated-calendar or real-device INP measurement.
-
-### Runtime package and dependencies
-
-Local production-only PDF extraction, rendering, packaged offline OCR, API liveness and test-source exclusion pass. Peer dependency checks are clear. Production audit has zero findings; the full audit retains only the one documented moderate legacy glob advisory. Docker execution and hosted acceptance remain unverified.
-
-Required remote CI status is recorded in this remediation PR; no Vercel preview deployment is authorized for its branch.
+Dependency audit: production zero findings; full workspace one moderate legacy glob finding. It is **pre-existing on main**, not introduced by #25: both locks contain the same glob 7.2.3 integrity and the LHCI → chrome-launcher 0.13.4 → rimraf 3.0.2 → glob path. The LHCI parent advances from 0.16.0 to 0.16.1 while that legacy path remains. No major glob override is forced into rimraf 3.
