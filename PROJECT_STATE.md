@@ -39,3 +39,7 @@ The root specification's input-latency target remains unchanged. This explicitly
 Hosted Supabase migrations, Auth/Storage acceptance, academic API/container deployment, source cleanup and production manual acceptance remain separate owner work. The inherited development-only glob finding remains documented in the merged audit; this task does not change dependencies.
 
 TCS integration, portal automation and external calendar sync remain deferred. University rules remain editable and provisional; academic sources remain unverified until reviewed. No university dates or academic rules change.
+
+#27 merged. Lighthouse gate is median-of-5 at 100 ms.
+If median FID exceeds 60 ms on any CI run, investigate as a regression.
+M4b integration complete. Next: hosted acceptance.
