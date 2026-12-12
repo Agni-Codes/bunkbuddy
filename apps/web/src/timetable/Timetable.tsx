@@ -20,6 +20,9 @@ import {
 } from "./fields";
 import { timetableRepository as repository, readableError } from "./repository";
 import "./timetable.css";
+import { Sources } from "./Sources";
+import { CsvImport } from "./CsvImport";
+import { academicApi, downloadBlob } from "./academic-api";
 
 function SemesterDialog({
   userId,
@@ -113,6 +116,8 @@ function SemesterDialog({
 }
 function Workspace({ userId }: { userId: string }) {
   const cache = useQueryClient();
+  const [importing, setImporting] = useState(false),
+    [exportError, setExportError] = useState("");
   const [semester, setSemester] = useState(""),
     [section, setSection] = useState(""),
     [versionId, setVersion] = useState("");
@@ -323,6 +328,9 @@ function Workspace({ userId }: { userId: string }) {
           </button>
         </div>
       </section>
+      {semester && (
+        <Sources key={semester} userId={userId} semester={semester} />
+      )}
       {failure && (
         <div role="alert" className="tt-notice tt-error">
           <strong>Unable to load this workspace</strong>
@@ -385,6 +393,61 @@ function Workspace({ userId }: { userId: string }) {
               planning preview; no official term dates or attendance totals are
               inferred.
             </p>
+          )}
+          <div className="tt-actions tt-csv-actions">
+            <button disabled={!ready} onClick={() => setImporting(true)}>
+              Import CSV
+            </button>
+            <button
+              disabled={!ready}
+              onClick={async () => {
+                try {
+                  setExportError("");
+                  downloadBlob(
+                    await academicApi.export(versionId),
+                    "bunkbuddy-timetable-v1.csv",
+                  );
+                } catch (error) {
+                  setExportError(
+                    error instanceof Error ? error.message : "Export failed.",
+                  );
+                }
+              }}
+            >
+              Export CSV
+            </button>
+          </div>
+          {exportError && (
+            <p role="alert" className="tt-notice">
+              {exportError}
+            </p>
+          )}
+          {importing && (
+            <CsvImport
+              key={versionId}
+              version={versionId}
+              existingEntries={entries}
+              targetLabel={
+                (semesters.data?.find((s) => s.id === semester)?.label ??
+                  "Selected semester") +
+                " / Section " +
+                (sections.data?.find((s) => s.id === section)?.label ?? "") +
+                " / " +
+                version.label
+              }
+              section={
+                sections.data?.find((s) => s.id === section)?.label ?? ""
+              }
+              onClose={() => setImporting(false)}
+              onCommitted={() => {
+                void cache.invalidateQueries({
+                  queryKey: ["timetable", userId],
+                });
+                void cache.invalidateQueries({
+                  queryKey: ["academic", userId],
+                });
+              }}
+            />
           )}
           <div className="tt-viewbar">
             <div className="tt-tabs" aria-label="Timetable views">

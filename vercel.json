@@ -15,7 +15,8 @@
       "feat/m3-design-shell": false,
       "feat/m4b-p1-timetable-foundation": false,
       "feat/m4b-p2-manual-timetable": false,
-      "fix/overview-main-thread": false
+      "fix/overview-main-thread": false,
+      "feat/m4b-p3-sources-csv": false
     }
   }
 }

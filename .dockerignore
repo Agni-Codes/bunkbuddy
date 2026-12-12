@@ -1,0 +1,8 @@
+.git
+**/node_modules
+**/dist
+coverage
+test-results
+.lighthouseci
+.env*
+!.env.example

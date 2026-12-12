@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add M4b P3 private PDF/image calendar sources and atomic, revision-aware timetable CSV preview/import/export with server content validation, private storage policies and retryable deletion. Hosted D2 rollout remains deferred.
+
 - Reduce dashboard startup work with separate account and academic route bundles, cooperative initial rendering, lightweight fixed-English displays and on-demand search; retain all Lighthouse reports and enforce the existing 100 ms input-delay budget for every run.
 
 - Add M4b P2 manual timetable UI: account-backed semester/section/version selection, class and exception CRUD, weekly projection, explicit conflict review and revision-aware saves. Preserve D1 and defer hosted migration rollout.
