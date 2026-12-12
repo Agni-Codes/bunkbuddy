@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Finish remaining release hardening on the already-merged M3/M4b workspace: guard late academic-rule responses, share Settings account access, add aggregate database/runtime/browser checks and scoped tooling patches, and refresh merged-state release documentation. Preserve #26 startup safeguards and all Lighthouse budgets; no new migration or hosted rollout.
+
 - Add M4b P6 unified Today/Week/Month calendar with timetable recurrence, cancellations/rescheduling, accepted/revised academic dates, conservative alias grouping, private evidence, explicit exam labels and accessible responsive views. No new migration or hosted rollout.
 
 - Add M4b P5 revised academic-source versions, conservative before/after matching, saved change reviews and atomic application with stable event IDs, explicit exam/shared-event confirmations, withdrawal/restoration history, idempotent uploads and D4 ownership/RLS. Hosted rollout remains deferred.

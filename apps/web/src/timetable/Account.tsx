@@ -56,7 +56,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
 export function AccountGate({
   destination = "/timetable",
 }: {
-  destination?: "/timetable" | "/calendar";
+  destination?: "/timetable" | "/calendar" | "/settings";
 }) {
   const [email, setEmail] = useState(""),
     [message, setMessage] = useState(""),
@@ -82,9 +82,13 @@ export function AccountGate({
     }
   }
   return (
-    <section className="tt-panel tt-empty">
+    <section className="panel settings-panel account-panel tt-panel tt-empty">
       <span className="tt-kicker">YOUR ACCOUNT</span>
-      <h2>Build your weekly timetable.</h2>
+      <h2>
+        {destination === "/settings"
+          ? "Your BunkBuddy account."
+          : "Build your weekly timetable."}
+      </h2>
       <p>
         Timetables are private to your BunkBuddy account. Sign in to create
         semesters, manage sections and save changes.

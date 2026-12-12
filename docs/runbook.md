@@ -69,7 +69,7 @@ Completed on December 5, 2026, Asia/Calcutta.
 
 ## Milestone releases
 
-M0 is complete. [v0.1.0](https://github.com/Agni-Codes/bunkbuddy/releases/tag/v0.1.0) was published at `0b865b424c04fde8ffec340572929f10740bfe20` after the rollback drill and passing checks. M1's implementation is in open PR #10; the academic update is in #11, and M2 is in #12 as of December 5, 2026. Close their review, release and hosted acceptance steps in the order documented in [BunkBuddy_Codex_Build_Spec.md](../BunkBuddy_Codex_Build_Spec.md). M1 ends at `v0.2.0` and M2 at `v0.3.0`.
+M0 is released as v0.1.0 after its recorded rollback drill. M1/M2 and the #13–#19/#24 integration chain are now merged, along with #26 performance hardening; the verified main baseline on December 12, 2026 is 862a4eb37c772726c62f5b185fcce8ee83090ad0. PR #25 contains remaining release hardening and is not merged by this task. Implementation merge, version publication and hosted acceptance are separate gates; later milestone tags are not assumed published. Follow the canonical specification and the current release audit rather than replaying completed milestones.
 
 The checked-in **Prepare milestone release** workflow uses `RELEASE_PLEASE_TOKEN`. That repository secret was absent when M0 was closed, so M0 was published through GitHub at its verified merge commit. If automation remains unconfigured for a future milestone, update `version.txt` and `CHANGELOG.md` through a PR, merge after required checks, and publish the GitHub Release at that exact verified merge commit. Verify the tag resolves to it.
 
@@ -99,4 +99,8 @@ See [calendar-reimport.md](calendar-reimport.md) and [ADR 0003](adr/0003-reviewe
 
 ## M4b P6 unified academic calendar
 
-See [unified-calendar.md](unified-calendar.md) for /calendar, data/scoping rules, timezone and exam labels, verification and recovery. P6 is stacked on PR #19 and needs no new migration. Deploy its read endpoint and frontend together after development acceptance; separately allowlist the trusted /calendar Auth redirect. Do not apply D1–D4 to hosted Supabase from this package. Roll back to P5 without database changes. Academic overlays never silently cancel teaching; use explicit timetable exceptions.
+See [unified-calendar.md](unified-calendar.md) for /calendar, data/scoping rules, timezone and exam labels, verification and recovery. P6 is merged into main after #19 and needs no new migration. Deploy its read endpoint and frontend together after development acceptance; separately allowlist the trusted /calendar Auth redirect. Do not apply D1–D4 to hosted Supabase from this package. Roll back to P5 without database changes. Academic overlays never silently cancel teaching; use explicit timetable exceptions.
+
+## M4b release gate
+
+The parent integration sequence through #24 and #26 is merged. See [the refreshed integration audit](m4b-release-readiness-audit.md) for current main, #25 hardening, preserved performance budgets, D1–D4 rollout/recovery, configuration, dependency findings and manual acceptance. Production remains NO-GO until hosted/runtime/resource/retention gates are verified. This preparation performs no merge, hosted change or deployment.

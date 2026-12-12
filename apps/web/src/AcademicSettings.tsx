@@ -1,97 +1,76 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { type User } from "@supabase/supabase-js";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { academicConfigSchema } from "@bunkbuddy/shared";
 import initial from "../../../packages/shared/institution.initial.json";
-
 import { supabase as client } from "./lib/supabase";
+import { useAccount } from "./timetable/Account";
 const initialText = JSON.stringify(initial, null, 2);
 
+/** Existing M2 personal JSON overrides, presented inside M3's advanced settings. */
 export default function AcademicSettings() {
-  const [text, setText] = useState(initialText);
-  const [user, setUser] = useState<User | null>(null);
-  const [email, setEmail] = useState("");
-  const [revision, setRevision] = useState<number | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-
+  const { user } = useAccount();
+  const [text, setText] = useState(initialText),
+    [revision, setRevision] = useState<number | null>(null),
+    [loaded, setLoaded] = useState(false),
+    [busy, setBusy] = useState(false),
+    [message, setMessage] = useState(""),
+    [attempt, setAttempt] = useState(0);
+  const generation = useRef(0),
+    identity = useRef(user?.id);
+  identity.current = user?.id;
   useEffect(() => {
-    if (!client) return;
-    let active = true;
-    let previousUserId: string | null | undefined;
-    let generation = 0;
-    async function load(nextUser: User | null) {
-      if (!active) return;
-      const nextId = nextUser?.id ?? null;
-      if (previousUserId === nextId) return;
-      previousUserId = nextId;
-      const request = ++generation;
-      setUser(nextUser);
-      setLoaded(false);
-      setRevision(null);
-      setText(initialText);
-      if (!nextUser) return;
-      const { data, error } = await client!
+    const request = ++generation.current,
+      controller = new AbortController();
+    setLoaded(false);
+    setRevision(null);
+    setText(initialText);
+    setMessage("");
+    setBusy(false);
+    if (client && user) {
+      void client
         .from("academic_settings")
         .select("config, revision")
-        .eq("user_id", nextUser.id)
-        .maybeSingle();
-      if (!active || request !== generation) return;
-      if (error) {
-        setMessage(error.message);
-        return;
-      }
-      const parsed = academicConfigSchema.safeParse(data?.config ?? initial);
-      if (!parsed.success)
-        setMessage(
-          "Saved rules are invalid. Review them before saving a replacement.",
-        );
-      setText(
-        JSON.stringify(parsed.success ? parsed.data : data?.config, null, 2),
-      );
-      setRevision(data?.revision ?? null);
-      setLoaded(true);
+        .eq("user_id", user.id)
+        .abortSignal(controller.signal)
+        .maybeSingle()
+        .then(({ data, error }) => {
+          if (controller.signal.aborted || request !== generation.current)
+            return;
+          if (error) {
+            setMessage("Unable to load saved rules. Retry before saving.");
+            return;
+          }
+          const parsed = academicConfigSchema.safeParse(
+            data?.config ?? initial,
+          );
+          if (!parsed.success)
+            setMessage(
+              "Saved rules are invalid. Review them before saving a replacement.",
+            );
+          setText(
+            JSON.stringify(
+              parsed.success ? parsed.data : data?.config,
+              null,
+              2,
+            ),
+          );
+          setRevision(data?.revision ?? null);
+          setLoaded(true);
+        });
     }
-    const { data } = client.auth.onAuthStateChange((_event, session) => {
-      // Run database calls outside the auth callback lock.
-      queueMicrotask(() => {
-        void load(session?.user ?? null);
-      });
-    });
     return () => {
-      active = false;
-      data.subscription.unsubscribe();
+      controller.abort();
+      generation.current++;
     };
-  }, []);
-
-  async function signIn(event: FormEvent) {
-    event.preventDefault();
-    if (!client) return;
-    setBusy(true);
-    try {
-      const { error } = await client.auth.signInWithOtp({
-        email,
-        options: { emailRedirectTo: window.location.origin },
-      });
-      setMessage(
-        error ? error.message : "Check your email for the sign-in link.",
-      );
-    } catch {
-      setMessage("Sign-in is unavailable. Try again when connected.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function validate() {
-    return academicConfigSchema.parse(JSON.parse(text));
-  }
-
+  }, [user?.id, attempt]);
   async function save(event: FormEvent) {
     event.preventDefault();
+    const request = generation.current,
+      owner = user?.id;
+    const current = () =>
+      request === generation.current && owner === identity.current;
     setBusy(true);
     try {
-      const config = validate();
+      const config = academicConfigSchema.parse(JSON.parse(text));
       if (!client || !user || !loaded) {
         setMessage("Rules are valid. Sign in to save them to your account.");
         return;
@@ -106,6 +85,7 @@ export default function AcademicSettings() {
               .eq("user_id", user.id)
               .eq("revision", revision);
       const { data, error } = await query.select("revision").maybeSingle();
+      if (!current()) return;
       if (error) {
         setMessage(
           error.code === "23505"
@@ -123,21 +103,21 @@ export default function AcademicSettings() {
       setRevision(data.revision);
       setMessage("Academic rules saved to your account.");
     } catch (error) {
-      setMessage(
-        error instanceof Error ? error.message : "Unable to save rules.",
-      );
+      if (current())
+        setMessage(
+          error instanceof Error ? error.message : "Unable to save rules.",
+        );
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   }
-
   return (
     <section aria-labelledby="rules-heading" className="academic-editor">
       <h2 id="rules-heading">Academic rules</h2>
       <p>
         Edit your personal assessment weights, raw maxima, grade boundaries,
-        rounding, credits, CGPA mode, MOOC policy, and provisional SEGC-V
-        components below.
+        rounding, credits, CGPA mode, MOOC policy and provisional SEGC-V
+        components.
       </p>
       <p>
         These settings start from user-provided rules. Official regulations and
@@ -146,34 +126,10 @@ export default function AcademicSettings() {
       {!client && (
         <p>Account saving becomes available when Supabase is configured.</p>
       )}
-      {client && !user && (
-        <form onSubmit={signIn}>
-          <label>
-            Email{" "}
-            <input
-              type="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              required
-              autoComplete="email"
-            />
-          </label>
-          <button disabled={busy}>Send sign-in link</button>
-        </form>
-      )}
-      {user && (
-        <p>
-          Signed in as {user.email}{" "}
-          <button
-            onClick={() => {
-              void client!.auth.signOut().then(({ error }) => {
-                if (error) setMessage(error.message);
-              });
-            }}
-          >
-            Sign out
-          </button>
-        </p>
+      {user && !loaded && (
+        <button onClick={() => setAttempt((n) => n + 1)}>
+          Retry loading rules
+        </button>
       )}
       <form onSubmit={save}>
         <label htmlFor="academic-json">Editable rules (JSON)</label>
@@ -181,7 +137,7 @@ export default function AcademicSettings() {
           id="academic-json"
           value={text}
           disabled={busy || (!!user && !loaded)}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(e) => setText(e.target.value)}
           rows={24}
           spellCheck={false}
           style={{

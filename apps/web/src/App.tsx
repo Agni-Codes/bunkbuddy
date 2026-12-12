@@ -46,6 +46,11 @@ const AccountWorkspace = lazy(() => import("./timetable/AccountWorkspace"));
 const Calendar = lazy(() => import("./timetable/Calendar"));
 const Timetable = lazy(() => import("./timetable/Timetable"));
 const AcademicSettings = lazy(() => import("./AcademicSettings"));
+const AccountGate = lazy(() =>
+  import("./timetable/Account").then((module) => ({
+    default: module.AccountGate,
+  })),
+);
 const navigation: {
   path: string;
   label: string;
@@ -113,8 +118,20 @@ function Settings({
   update: (next: Preferences) => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const { user } = useAccount();
   return (
     <div className="settings-stack">
+      {user ? (
+        <section className="panel settings-panel account-summary">
+          <h2>Your account</h2>
+          <p>
+            Signed in as {user.email}. Private timetable, calendar and rule
+            settings use this account.
+          </p>
+        </section>
+      ) : (
+        <AccountGate destination="/settings" />
+      )}
       <section className="panel settings-panel">
         <div className="settings-heading">
           <h2>Appearance</h2>
@@ -174,7 +191,9 @@ function Settings({
           <div>
             <h3>Personal rule overrides</h3>
             <p>
-              Validate your configuration or sign in to save it with Supabase.
+              Advanced JSON editor for personal rule overrides. Validation,
+              provisional labels and revision-aware account saving are
+              preserved.
             </p>
           </div>
           <button
@@ -475,7 +494,7 @@ function SharedWorkspace() {
           </button>
         </div>
         <div className="workspace-picker">
-          <span className="workspace-emblem">D</span>
+          <span className="workspace-emblem">B</span>
           <div className="sidebar-text">
             <strong>
               {user
@@ -530,7 +549,7 @@ function SharedWorkspace() {
             <span className="eyebrow">PREVIEW WORKSPACE</span>
             <p>
               Overview, Attendance, Performance and Planner use sample data.
-              Timetable and academic rules use your account.
+              Timetable, Calendar and academic rules use your account.
             </p>
             <NavLink to="/settings">Manage academic rules</NavLink>
           </div>
@@ -554,11 +573,11 @@ function SharedWorkspace() {
             <kbd className="sidebar-text">‹</kbd>
           </button>
           <NavLink className="sidebar-profile" to="/settings">
-            <span className="avatar">DS</span>
+            <span className="avatar">
+              {user?.email?.slice(0, 2).toUpperCase() ?? "BB"}
+            </span>
             <div className="sidebar-text">
-              <strong>
-                {user?.email ?? (preview ? "Demo student" : "Guest account")}
-              </strong>
+              <strong>{user?.email ?? "Sign in to your account"}</strong>
               <small>Account settings</small>
             </div>
             <span className="sidebar-text">
@@ -641,14 +660,11 @@ function SharedWorkspace() {
                 aria-expanded={profileOpen}
                 onClick={() => setProfileOpen(!profileOpen)}
               >
-                DS
+                {user?.email?.slice(0, 2).toUpperCase() ?? "BB"}
               </button>
               {profileOpen && (
                 <div className="profile-popover">
-                  <strong>
-                    {user?.email ??
-                      (preview ? "Demo student" : "Guest account")}
-                  </strong>
+                  <strong>{user?.email ?? "Your account"}</strong>
                   <p>
                     {user
                       ? "Your private BunkBuddy account"
@@ -684,18 +700,22 @@ function SharedWorkspace() {
               <NavLink
                 className="button primary"
                 to={
-                  ["/settings", "/timetable", "/calendar"].includes(
-                    location.pathname,
-                  )
+                  location.pathname === "/settings"
                     ? "/"
-                    : "/planner"
+                    : preview
+                      ? "/planner"
+                      : location.pathname === "/timetable"
+                        ? "/calendar"
+                        : "/timetable"
                 }
               >
-                {["/settings", "/timetable", "/calendar"].includes(
-                  location.pathname,
-                )
+                {location.pathname === "/settings"
                   ? "Back to overview"
-                  : "Set target"}
+                  : preview
+                    ? "Set target"
+                    : location.pathname === "/timetable"
+                      ? "Open calendar"
+                      : "Manage timetable"}
               </NavLink>
             </div>
           </div>

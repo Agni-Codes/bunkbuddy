@@ -2042,3 +2042,37 @@ select {
 .route-loading {
   min-height: 400px;
 }
+
+.account-panel form {
+  display: flex;
+  align-items: end;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 20px;
+}
+.account-panel label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.account-panel input {
+  border: 1px solid var(--control-line);
+  background: var(--card);
+  padding: 10px;
+  border-radius: 5px;
+  max-width: 100%;
+}
+.account-panel button {
+  padding: 10px 16px;
+  background: var(--accent);
+  color: var(--on-accent);
+  border-radius: 5px;
+}
+.account-panel a {
+  text-decoration: underline;
+}
+
+.account-panel,
+.account-summary {
+  padding: 26px;
+}
