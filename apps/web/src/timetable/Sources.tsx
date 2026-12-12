@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MAX_SOURCE_BYTES, type AcademicSource } from "@bunkbuddy/shared";
 import { academicApi, academicApiConfigured } from "./academic-api";
+import { CalendarReview } from "./CalendarReview";
+import { AcceptedEvents } from "./AcceptedEvents";
 
 export function Sources({
   userId,
@@ -10,6 +12,7 @@ export function Sources({
   userId: string;
   semester: string;
 }) {
+  const [reviewing, setReviewing] = useState<AcademicSource | null>(null);
   const [open, setOpen] = useState(false),
     [file, setFile] = useState<File | null>(null),
     [uploadId, setUploadId] = useState(() => crypto.randomUUID());
@@ -121,8 +124,8 @@ export function Sources({
                 </label>
                 <p>
                   PDF, PNG, JPG or JPEG · up to 15 MB (15,000,000 bytes).
-                  Sources stay private and unverified. No OCR or date
-                  extraction.
+                  Sources stay private and unverified. Extract candidate events,
+                  then review the original evidence before accepting.
                 </p>
                 <button className="tt-primary" disabled={busy || !file}>
                   {busy ? "Validating and uploading…" : "Upload private source"}
@@ -163,6 +166,14 @@ export function Sources({
                         >
                           View original
                         </button>
+                        {source.source_kind === "document" && (
+                          <button
+                            disabled={source.status !== "ready"}
+                            onClick={() => setReviewing(source)}
+                          >
+                            Review calendar
+                          </button>
+                        )}
                         <button onClick={() => setDeleting(source)}>
                           {["deleting", "cleanup_failed"].includes(
                             source.status,
@@ -182,12 +193,32 @@ export function Sources({
                 )}
             </>
           )}
+          {academicApiConfigured && (
+            <AcceptedEvents
+              userId={userId}
+              semester={semester}
+              onSource={(id) => {
+                const source = sources.data?.find(
+                  (s) => s.id === id && s.status === "ready",
+                );
+                if (source) setReviewing(source);
+              }}
+            />
+          )}
           {message && (
             <p role="status" className="tt-notice">
               {message}
             </p>
           )}
         </div>
+      )}
+      {reviewing && (
+        <CalendarReview
+          source={reviewing}
+          userId={userId}
+          onClose={() => setReviewing(null)}
+          onSaved={refresh}
+        />
       )}
       {deleting && (
         <DeleteSource
@@ -220,6 +251,27 @@ function DeleteSource({
   onClose: () => void;
   onDone: (message: string) => void;
 }) {
+  const [snapshot, setSnapshot] = useState<Awaited<
+    ReturnType<typeof academicApi.deletionPlan>
+  > | null>(null);
+  const plan = useQuery({
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    queryKey: [
+      "academic",
+      source.user_id,
+      source.semester_id,
+      source.id,
+      "deletion-plan",
+    ],
+    queryFn: ({ signal }) => academicApi.deletionPlan(source.id, signal),
+  });
+  const [action, setAction] = useState<"keep" | "delete">("keep"),
+    [shared, setShared] = useState(false);
+  useEffect(() => {
+    if (plan.data && !snapshot) setSnapshot(plan.data);
+  }, [plan.data, snapshot]);
+  const affected = snapshot?.events ?? [];
   const ref = useRef<HTMLDialogElement>(null),
     [busy, setBusy] = useState(false),
     [confirmed, setConfirmed] = useState(false),
@@ -232,10 +284,25 @@ function DeleteSource({
     event.preventDefault();
     setBusy(true);
     try {
-      const result = await academicApi.remove(source.id, source.revision);
+      if (!snapshot) return;
+      const result = await academicApi.remove(
+        source.id,
+        snapshot.source_revision,
+        {
+          event_action: action,
+          event_revisions: affected.map((e) => ({
+            id: e.id,
+            revision: e.revision,
+          })),
+          delete_shared_confirmed: shared,
+        },
+      );
       onDone(
         result.status === "deleted"
-          ? "Original and staged import data deleted. Accepted timetable classes were kept."
+          ? "Original and staged import data deleted. Extracted text was erased; timetable classes were kept. " +
+              (action === "keep"
+                ? "Accepted academic events were retained with evidence tombstones."
+                : "Selected academic events were deleted.")
           : "Deletion is pending an upload lease. Retry cleanup shortly; this source is hidden.",
       );
     } catch (error) {
@@ -262,9 +329,65 @@ function DeleteSource({
           <p>{source.original_filename}</p>
           <p>
             The original and unaccepted CSV staging will be erased. Imported
-            timetable classes and their accepted history will remain. This
-            upload does not create calendar events.
+            timetable classes and their accepted history will remain. Extracted
+            text, proposals and source quotations will be erased. Minimal
+            provenance references and review audit metadata remain.
           </p>
+          {plan.isLoading && <p role="status">Checking accepted events�</p>}
+          {plan.error && (
+            <p role="alert">
+              {plan.error.message}
+              <button type="button" onClick={() => void plan.refetch()}>
+                Retry deletion preview
+              </button>
+            </p>
+          )}
+          {affected.length > 0 && (
+            <div className="tt-notice">
+              <h3>{affected.length} accepted events use this source</h3>
+              {affected.map((e) => (
+                <p key={e.id}>
+                  {e.title} � {e.starts_on} � {e.supporting_sources} source(s) �
+                  revision {e.revision}
+                </p>
+              ))}
+              <label>
+                Accepted event handling
+                <select
+                  value={action}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setAction(e.target.value as "keep" | "delete");
+                    setConfirmed(false);
+                    setShared(false);
+                  }}
+                >
+                  <option value="keep">
+                    Keep accepted events; erase original evidence
+                  </option>
+                  <option value="delete">
+                    Delete these accepted events too
+                  </option>
+                </select>
+              </label>
+              <p>
+                Keeping events preserves reviewed values, dates and minimal
+                provenance. Their original quotes and extraction text are
+                removed. University authenticity remains unverified.
+              </p>
+              {action === "delete" &&
+                affected.some((e) => e.supporting_sources > 1) && (
+                  <label className="tt-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={shared}
+                      onChange={(e) => setShared(e.target.checked)}
+                    />
+                    Also delete shared events supported by other sources.
+                  </label>
+                )}
+            </div>
+          )}
           <label className="tt-checkbox">
             <input
               type="checkbox"
@@ -287,7 +410,17 @@ function DeleteSource({
           <button type="button" disabled={busy} onClick={onClose}>
             Cancel
           </button>
-          <button className="tt-danger" disabled={busy || !confirmed}>
+          <button
+            className="tt-danger"
+            disabled={
+              busy ||
+              !confirmed ||
+              !snapshot ||
+              (action === "delete" &&
+                affected.some((e) => e.supporting_sources > 1) &&
+                !shared)
+            }
+          >
             {busy ? "Deleting…" : "Confirm source deletion"}
           </button>
         </footer>

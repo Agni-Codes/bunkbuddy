@@ -88,3 +88,7 @@ See [manual-timetable.md](manual-timetable.md) for /timetable, account setup, co
 ## M4b P3 academic sources and CSV
 
 See [sources-csv.md](sources-csv.md) for D2, the separate academic API, private Storage policies, CSV format, deletion reconciliation and rollback. No hosted migration or bucket is applied by CI/build. Configure the service and cleanup only in an approved development environment; retain existing P1/P2 behavior.
+
+## M4b P4 academic extraction and review
+
+See [calendar-extraction.md](calendar-extraction.md) and [ADR 0002](adr/0002-local-academic-extraction.md). Install D3 only after M2/D1/D2 in a separately approved development environment. No hosted migration is applied by this package or CI. The local provider needs a long-running Node service, packaged English OCR assets and host resource/egress limits. Review Keep/Delete event dependencies before source retirement. Preserve D3 data and disable old deletion routes when rolling the UI/API back to P3.

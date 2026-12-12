@@ -174,3 +174,5 @@ export const normalizedSnapshotSchema = z
   .strict();
 export * from "./timetable";
 export * from "./academic-import";
+export * from "./calendar-review";
+export * from "./calendar-extraction";

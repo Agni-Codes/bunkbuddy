@@ -2,6 +2,8 @@
 
 P3 is rebased onto main after PR #16's squash merge and uses the single M3 application shell. D2 adds sources and import staging; it does not change M2/D1 tables, RPCs or shared timetable schemas. **No migration, bucket or API service has been deployed to hosted Supabase by this package.** Existing manual timetables, exceptions, calculations and academic settings remain available.
 
+P4 extension: [calendar-extraction.md](calendar-extraction.md) adds local extraction/review and the event-aware deletion lifecycle. The no-extraction statements below describe the P3 baseline; D3 replaces its fail-closed deletion guard with explicit accepted-event review.
+
 ## Setup and deployment boundary
 
 The academic API is a separate Node/Fastify service in apps/academic-api, matching the specified server stack. It has no portal routes, portal credentials, OCR, calendar extraction, AI calls or external calendar access. See [ADR 0001](adr/0001-academic-ingestion-api.md).

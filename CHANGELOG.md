@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add M4b P4 local PDF/image extraction, private original review, transactional candidate decisions and academic events with explicit exam-date confirmation, duplicate merge, ownership/RLS and event-aware source erasure. D3 and hosted rollout remain deferred.
+
 - Add M4b P3 private PDF/image calendar sources and atomic, revision-aware timetable CSV preview/import/export with server content validation, private storage policies and retryable deletion. Hosted D2 rollout remains deferred.
 
 - Reduce dashboard startup work with separate account and academic route bundles, cooperative initial rendering, lightweight fixed-English displays and on-demand search; retain all Lighthouse reports and enforce the existing 100 ms input-delay budget for every run.

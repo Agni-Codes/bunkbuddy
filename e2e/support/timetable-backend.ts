@@ -1,4 +1,4 @@
-// Test-only Supabase/Auth/Storage transport. SQL behavior uses the actual M2, D1 and D2 migrations.
+// Test-only Supabase/Auth/Storage transport. SQL behavior uses the actual M2, D1, D2 and D3 migrations.
 // File bytes live in an isolated in-memory store, never a hosted bucket or production bundle.
 import {
   createServer as createHttpServer,
@@ -10,7 +10,6 @@ import { fileURLToPath } from "node:url";
 import { createServer as createViteServer } from "vite";
 import type { Page } from "@playwright/test";
 import {
-  createP3Database,
   p3Login,
   p3Rpc,
   p3Alice as alice,
@@ -18,6 +17,8 @@ import {
 } from "../../supabase/tests/p3-database";
 import { createBackend } from "../../apps/academic-api/src/backend";
 import { createAcademicApi } from "../../apps/academic-api/src/app";
+import { createP4Database } from "../../supabase/tests/p4-database";
+import type { ExtractionProvider } from "../../apps/academic-api/src/extraction/provider";
 export { alice, bob };
 const serviceKey = "test-only-service-key";
 const tables = new Set([
@@ -30,6 +31,11 @@ const tables = new Set([
   "academic_sources",
   "timetable_import_batches",
   "timetable_import_rows",
+  "extraction_runs",
+  "event_candidates",
+  "academic_events",
+  "event_evidence",
+  "academic_review_actions",
 ]);
 const columns = new Set([
   "user_id",
@@ -39,6 +45,8 @@ const columns = new Set([
   "version_id",
   "deleted_at",
   "batch_id",
+  "run_id",
+  "event_id",
   "source_id",
   "status",
 ]);
@@ -49,6 +57,12 @@ const rpcs = new Set([
   "m4b_source_delete",
   "m4b_import_stage",
   "m4b_import_commit",
+  "m4b_extraction_begin",
+  "m4b_extraction_finish",
+  "m4b_extraction_expire",
+  "m4b_review_candidates",
+  "m4b_retire_source",
+  "m4b_source_deletion_plan",
 ]);
 async function bytes(req: IncomingMessage) {
   const chunks: Buffer[] = [];
@@ -59,8 +73,8 @@ async function body(req: IncomingMessage) {
   const buffer = await bytes(req);
   return buffer.length ? JSON.parse(buffer.toString()) : {};
 }
-export async function startTimetableBackend() {
-  const db = await createP3Database(false);
+export async function startTimetableBackend(provider?: ExtractionProvider) {
+  const db = await createP4Database(false);
   await db.query("insert into auth.users values($1),($2)", [alice, bob]);
   const exp = Math.floor(Date.now() / 1000) + 3600;
   const token = (id: string) =>
@@ -242,8 +256,18 @@ export async function startTimetableBackend() {
                 continue;
               }
               if (key === "order") {
-                const parts = value.split(".");
-                if (!["created_at", "row_number", "id"].includes(parts[0]))
+                const parts = value.split(",")[0].split(".");
+                if (
+                  ![
+                    "created_at",
+                    "row_number",
+                    "id",
+                    "started_at",
+                    "page_number",
+                    "line_number",
+                    "starts_on",
+                  ].includes(parts[0])
+                )
                   throw new Error("Unexpected sort");
                 order =
                   " order by " +
@@ -300,9 +324,13 @@ export async function startTimetableBackend() {
     createBackend(api, serviceKey),
     origins,
     { uploadsPerMinute: 200, requestsPerMinute: 500 },
+    provider,
   );
   const academicUrl = await academicApp.listen({ port: 0, host: "127.0.0.1" });
   const vite = await createViteServer({
+    cacheDir: fileURLToPath(
+      new URL("../../test-results/vite-" + address.port, import.meta.url),
+    ),
     root: fileURLToPath(new URL("../../apps/web/", import.meta.url)),
     configFile: fileURLToPath(
       new URL("../../apps/web/vite.config.ts", import.meta.url),
