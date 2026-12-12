@@ -60,6 +60,46 @@ async function list(
   check(error);
   return z.array(schema).parse(data);
 }
+async function calendarRows<T>(
+  table: string,
+  userId: string,
+  semester: string,
+  section: string,
+  schema: z.ZodType<T>,
+  signal: AbortSignal,
+) {
+  const rows: T[] = [];
+  let after = "";
+  for (;;) {
+    let query = client()
+      .from(table)
+      .select("*")
+      .eq("user_id", userId)
+      .eq("semester_id", semester)
+      .is("deleted_at", null)
+      .order("id")
+      .limit(500);
+    if (section !== "*") query = query.eq("section_id", section);
+    if (after) query = query.gt("id", after);
+    const page = await query.abortSignal(signal);
+    check(page.error);
+    const parsed = z.array(schema).parse(page.data);
+    if (!parsed.length) return rows;
+    if (rows.length + parsed.length > 5000)
+      throw new TimetableError(
+        "Too many timetable records. Select a section or reduce archived data.",
+        "calendar_limit",
+      );
+    rows.push(...parsed);
+    const next = (parsed.at(-1) as { id: string }).id;
+    if (next <= after)
+      throw new TimetableError(
+        "Calendar pagination did not advance. Refresh to retry.",
+        "calendar_read",
+      );
+    after = next;
+  }
+}
 const rowSchemas = {
   academic_sections: academicSectionRowSchema,
   timetable_versions: timetableVersionRowSchema,
@@ -67,6 +107,40 @@ const rowSchemas = {
   timetable_exceptions: timetableExceptionRowSchema,
 };
 export const timetableRepository = {
+  calendarData: async (
+    userId: string,
+    semester: string,
+    section: string,
+    signal: AbortSignal,
+  ) => {
+    const [versions, entries, exceptions] = await Promise.all([
+      calendarRows(
+        "timetable_versions",
+        userId,
+        semester,
+        section,
+        timetableVersionRowSchema,
+        signal,
+      ),
+      calendarRows(
+        "timetable_entries",
+        userId,
+        semester,
+        section,
+        timetableEntryRowSchema,
+        signal,
+      ),
+      calendarRows(
+        "timetable_exceptions",
+        userId,
+        semester,
+        section,
+        timetableExceptionRowSchema,
+        signal,
+      ),
+    ]);
+    return { versions, entries, exceptions };
+  },
   latest: async (
     entity: TimetableSaveRequest["p_entity"],
     userId: string,

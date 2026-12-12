@@ -1,4 +1,6 @@
 import {
+  calendarRangeSchema,
+  calendarResponseSchema,
   extractionRunSchema,
   reimportCatalogSchema,
   reimportDetailSchema,
@@ -77,6 +79,21 @@ function upload(file: File, id: string) {
   return { method: "POST", headers: { "Idempotency-Key": id }, body: data };
 }
 export const academicApi = {
+  calendar: async (
+    semester: string,
+    start: string,
+    end: string,
+    signal?: AbortSignal,
+  ) => {
+    const params = new URLSearchParams(
+      calendarRangeSchema.parse({ start, end }),
+    );
+    return calendarResponseSchema.parse(
+      await json("/v1/semesters/" + semester + "/calendar?" + params, {
+        signal,
+      }),
+    );
+  },
   reimports: async (semester: string, signal?: AbortSignal) =>
     reimportCatalogSchema.parse(
       await json("/v1/semesters/" + semester + "/reimports", { signal }),

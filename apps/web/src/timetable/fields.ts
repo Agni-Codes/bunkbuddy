@@ -11,6 +11,11 @@ export const weekdays = [
 export const entryFields: Field[] = [
   { key: "subject_label", label: "Subject", required: true },
   {
+    key: "subject_code",
+    label: "Subject code",
+    hint: "Optional. Use the same verified subject identity for aliases. Matching slots may be grouped in the calendar; theory and labs stay separate.",
+  },
+  {
     key: "faculty",
     label: "Faculty",
     hint: "Optional — leave blank if unknown.",

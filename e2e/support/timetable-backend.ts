@@ -56,6 +56,8 @@ const columns = new Set([
   "event_id",
   "source_id",
   "status",
+  "starts_on",
+  "ends_on_exclusive",
 ]);
 const rpcs = new Set([
   "m4b_save_timetable",
@@ -263,11 +265,14 @@ export async function startTimetableBackend(provider?: ExtractionProvider) {
           } else {
             const args: unknown[] = [],
               where: string[] = [];
-            let order = "";
+            let order = "",
+              limit = "";
             for (const [key, value] of url.searchParams) {
               if (key === "select") continue;
               if (key === "limit") {
-                if (value !== "100") throw new Error("Unexpected limit");
+                if (!/^[1-9]\d{0,2}$/.test(value) || Number(value) > 500)
+                  throw new Error("Unexpected limit");
+                limit = " limit " + (Number(value) === 500 ? 2 : 100);
                 continue;
               }
               if (key === "order") {
@@ -294,9 +299,19 @@ export async function startTimetableBackend(provider?: ExtractionProvider) {
               if (value.startsWith("gt.")) {
                 args.push(value.slice(3));
                 where.push(key + ">$" + args.length);
+              } else if (value.startsWith("lt.")) {
+                args.push(value.slice(3));
+                where.push(key + "<$" + args.length);
               } else if (value.startsWith("in.(") && value.endsWith(")")) {
                 args.push(value.slice(4, -1).split(","));
-                where.push(key + "=any($" + args.length + "::text[])");
+                where.push(
+                  key +
+                    "=any($" +
+                    args.length +
+                    (key.endsWith("_id") || key === "id"
+                      ? "::uuid[])"
+                      : "::text[])"),
+                );
               } else if (value === "is.null") where.push(key + " is null");
               else if (value.startsWith("eq.")) {
                 args.push(value.slice(3));
@@ -309,7 +324,8 @@ export async function startTimetableBackend(provider?: ExtractionProvider) {
                   table +
                   " t" +
                   (where.length ? " where " + where.join(" and ") : "") +
-                  order,
+                  order +
+                  limit,
                 args,
               )
             ).rows.map((r) => r.row);

@@ -682,7 +682,7 @@ export function PrivatePage({
   page: number;
   pages: number[];
   onPage: (n: number) => void;
-  onInspected: (n: number) => void;
+  onInspected?: (n: number) => void;
 }) {
   const [image, setImage] = useState<{ url: string; page: number } | null>(
       null,
@@ -765,7 +765,7 @@ export function PrivatePage({
             src={image.url}
             style={{ width: zoom + "%" }}
             alt={"Original source page " + image.page}
-            onLoad={() => onInspected(image.page)}
+            onLoad={() => onInspected?.(image.page)}
           />
         </div>
       ) : (
@@ -787,7 +787,7 @@ export function PrivatePage({
       >
         Download private original
       </button>
-      {downloaded && error && (
+      {downloaded && error && onInspected && (
         <label className="tt-checkbox">
           <input
             type="checkbox"

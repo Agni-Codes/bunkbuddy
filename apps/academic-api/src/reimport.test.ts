@@ -272,6 +272,18 @@ test("real revised PDFs compare, preserve IDs, apply atomically and reuse identi
     starts_on: "2027-02-03",
     officially_verified: false,
   });
+  const unified = await request(
+    "/semesters/" + semester + "/calendar?start=2027-01-20&end=2027-03-02",
+  );
+  expect(unified.status).toBe(200);
+  const feed = await unified.json();
+  expect(feed.events.map((e: { id: string }) => e.id).sort()).toEqual(
+    events.map((e: { id: string }) => e.id).sort(),
+  );
+  expect(feed.events.find((e: { id: string }) => e.id === exam)).toMatchObject({
+    starts_on: "2027-02-03",
+    exam_date_confirmed_by: alice,
+  });
   const repeated = await revise(source, revisedBytes);
   expect(repeated.status).toBe(200);
   const again = await repeated.json();

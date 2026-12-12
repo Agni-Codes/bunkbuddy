@@ -53,7 +53,11 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     </AccountContext.Provider>
   );
 }
-export function AccountGate() {
+export function AccountGate({
+  destination = "/timetable",
+}: {
+  destination?: "/timetable" | "/calendar";
+}) {
   const [email, setEmail] = useState(""),
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
@@ -64,7 +68,7 @@ export function AccountGate() {
     try {
       const { error } = await supabase.auth.signInWithOtp({
         email,
-        options: { emailRedirectTo: window.location.origin + "/timetable" },
+        options: { emailRedirectTo: window.location.origin + destination },
       });
       setMessage(
         error

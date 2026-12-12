@@ -179,3 +179,5 @@ export * from "./calendar-extraction";
 
 export * from "./calendar-reimport";
 export * from "./calendar-matching";
+
+export * from "./unified-calendar";
