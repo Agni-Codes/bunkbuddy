@@ -1,5 +1,11 @@
 import {
   extractionRunSchema,
+  reimportCatalogSchema,
+  reimportDetailSchema,
+  reimportBatchSchema,
+  reimportReviewSchema,
+  eventHistorySchema,
+  type ReimportReview,
   eventCandidateSchema,
   academicEventSchema,
   eventEvidenceSchema,
@@ -71,6 +77,71 @@ function upload(file: File, id: string) {
   return { method: "POST", headers: { "Idempotency-Key": id }, body: data };
 }
 export const academicApi = {
+  reimports: async (semester: string, signal?: AbortSignal) =>
+    reimportCatalogSchema.parse(
+      await json("/v1/semesters/" + semester + "/reimports", { signal }),
+    ),
+  reimport: async (id: string, signal?: AbortSignal) =>
+    reimportDetailSchema.parse(await json("/v1/reimports/" + id, { signal })),
+  history: async (semester: string, signal?: AbortSignal) =>
+    z
+      .array(eventHistorySchema)
+      .parse(
+        await json("/v1/semesters/" + semester + "/event-history", { signal }),
+      ),
+  revisedUpload: async (
+    source: string,
+    revision: number,
+    familyRevision: number,
+    file: File,
+    id: string,
+  ) => {
+    const init = upload(file, id);
+    const result = await json("/v1/sources/" + source + "/revisions", {
+      ...init,
+      headers: {
+        ...init.headers,
+        "X-Source-Revision": String(revision),
+        "X-Family-Revision": String(familyRevision),
+      },
+    });
+    return {
+      source: sourceSchema.parse(result.source),
+      batch: result.batch ? reimportBatchSchema.parse(result.batch) : null,
+      repeated: result.repeated as boolean,
+    };
+  },
+  revisedExtract: async (
+    id: string,
+    revision: number,
+    operation: string,
+    discard = false,
+  ) =>
+    reimportBatchSchema.parse(
+      await json("/v1/reimports/" + id + "/extract", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": operation,
+        },
+        body: JSON.stringify({ revision, discard }),
+      }),
+    ),
+  compare: async (id: string, revision: number, rebuild = false) =>
+    reimportDetailSchema.parse(
+      await json("/v1/reimports/" + id + "/compare", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ revision, rebuild }),
+      }),
+    ),
+  revisedReview: async (id: string, body: ReimportReview) =>
+    json("/v1/reimports/" + id + "/review", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(reimportReviewSchema.parse(body)),
+    }),
+
   runs: async (source: string, signal?: AbortSignal) =>
     z
       .array(extractionRunSchema)

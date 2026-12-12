@@ -671,7 +671,7 @@ export function CalendarReview({
     </dialog>
   );
 }
-function PrivatePage({
+export function PrivatePage({
   source,
   page,
   pages,
@@ -688,12 +688,15 @@ function PrivatePage({
       null,
     ),
     [error, setError] = useState(""),
-    [zoom, setZoom] = useState(100);
+    [zoom, setZoom] = useState(100),
+    [attempt, setAttempt] = useState(0),
+    [downloaded, setDownloaded] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     let url: string | undefined;
     setImage(null);
     setError("");
+    setDownloaded(false);
     void academicApi
       .page(source.id, page, controller.signal)
       .then((blob) => {
@@ -711,7 +714,7 @@ function PrivatePage({
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [source.id, page]);
+  }, [source.id, page, attempt]);
   return (
     <>
       <div className="tt-actions">
@@ -752,6 +755,9 @@ function PrivatePage({
       {error ? (
         <p role="status" className="tt-notice">
           {error}
+          <button type="button" onClick={() => setAttempt((n) => n + 1)}>
+            Retry page preview
+          </button>
         </p>
       ) : image ? (
         <div className="tt-page-image">
@@ -773,6 +779,7 @@ function PrivatePage({
               await academicApi.view(source.id),
               source.original_filename ?? "source",
             );
+            setDownloaded(true);
           } catch {
             setError("Original download unavailable.");
           }
@@ -780,6 +787,17 @@ function PrivatePage({
       >
         Download private original
       </button>
+      {downloaded && error && (
+        <label className="tt-checkbox">
+          <input
+            type="checkbox"
+            onChange={(e) => {
+              if (e.target.checked) onInspected(page);
+            }}
+          />
+          I inspected page {page} in the downloaded private original.
+        </label>
+      )}
     </>
   );
 }

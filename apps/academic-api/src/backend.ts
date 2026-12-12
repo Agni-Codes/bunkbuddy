@@ -14,6 +14,13 @@ import {
   academicSectionRowSchema,
   timetableEntryRowSchema,
 } from "@bunkbuddy/shared";
+export function p4EventPayload<T extends { calendar_status?: unknown }>(
+  event: T,
+): Omit<T, "calendar_status"> {
+  const { calendar_status, ...payload } = event;
+  void calendar_status;
+  return payload;
+}
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -128,11 +135,25 @@ export function createBackend(url: string, key: string) {
         .eq("semester_id", semester);
       databaseError(evidence.error);
       return {
-        events: z.array(academicEventSchema).parse(events.data),
+        events: z
+          .array(academicEventSchema)
+          .parse(events.data)
+          .filter((e) => e.calendar_status === "active")
+          .map(p4EventPayload),
         evidence: z.array(eventEvidenceSchema).parse(evidence.data),
       };
     },
 
+    async history(owner: string, semester: string) {
+      const { data, error } = await client
+        .from("academic_event_history")
+        .select("*")
+        .eq("user_id", owner)
+        .eq("semester_id", semester)
+        .order("created_at", { ascending: false });
+      databaseError(error);
+      return data;
+    },
     async cleanupCandidates(after?: string) {
       let query = client
         .from("academic_sources")

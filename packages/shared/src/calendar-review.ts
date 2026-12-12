@@ -132,6 +132,7 @@ export const academicEventSchema = eventDraftSchema.extend({
   starts_on: z.iso.date(),
   ends_on_exclusive: z.iso.date(),
   officially_verified: z.literal(false),
+  calendar_status: z.enum(["active", "withdrawn"]).default("active"),
   reviewed_by: z.uuid(),
   reviewed_at: z.string(),
   exam_date_confirmed_by: z.uuid().nullable(),

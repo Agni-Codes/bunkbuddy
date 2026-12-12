@@ -92,3 +92,7 @@ See [sources-csv.md](sources-csv.md) for D2, the separate academic API, private 
 ## M4b P4 academic extraction and review
 
 See [calendar-extraction.md](calendar-extraction.md) and [ADR 0002](adr/0002-local-academic-extraction.md). Install D3 only after M2/D1/D2 in a separately approved development environment. No hosted migration is applied by this package or CI. The local provider needs a long-running Node service, packaged English OCR assets and host resource/egress limits. Review Keep/Delete event dependencies before source retirement. Preserve D3 data and disable old deletion routes when rolling the UI/API back to P3.
+
+## M4b P5 revised academic calendars
+
+See [calendar-reimport.md](calendar-reimport.md) and [ADR 0003](adr/0003-reviewed-calendar-reimports.md). D4 follows M2/D1�D3; no hosted installation runs from CI/build. Keep a D4-aware API when rolling back the UI. Review drafts and extraction never publish; resolve all rows before atomic application. Inspect source versions and canonical history before recovery, and prefer forward fixes once D4 data exists.

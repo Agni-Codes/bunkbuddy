@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add M4b P5 revised academic-source versions, conservative before/after matching, saved change reviews and atomic application with stable event IDs, explicit exam/shared-event confirmations, withdrawal/restoration history, idempotent uploads and D4 ownership/RLS. Hosted rollout remains deferred.
+
 - Add M4b P4 local PDF/image extraction, private original review, transactional candidate decisions and academic events with explicit exam-date confirmation, duplicate merge, ownership/RLS and event-aware source erasure. D3 and hosted rollout remain deferred.
 
 - Add M4b P3 private PDF/image calendar sources and atomic, revision-aware timetable CSV preview/import/export with server content validation, private storage policies and retryable deletion. Hosted D2 rollout remains deferred.
