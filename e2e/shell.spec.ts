@@ -125,9 +125,7 @@ test("sidebar collapse persists and mobile navigation supports keyboard dismissa
     drawer.getByRole("link", { name: "BunkBuddy overview" }),
   ).toBeFocused();
   await page.keyboard.press("Shift+Tab");
-  await expect(
-    drawer.locator(".sidebar-profile"),
-  ).toBeFocused();
+  await expect(drawer.locator(".sidebar-profile")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(
     page.getByRole("button", { name: "Open navigation" }),

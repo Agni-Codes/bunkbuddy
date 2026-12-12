@@ -46,7 +46,11 @@ const AccountWorkspace = lazy(() => import("./timetable/AccountWorkspace"));
 const Calendar = lazy(() => import("./timetable/Calendar"));
 const Timetable = lazy(() => import("./timetable/Timetable"));
 const AcademicSettings = lazy(() => import("./AcademicSettings"));
-const AccountGate = lazy(() => import("./timetable/Account").then((module) => ({ default: module.AccountGate })));
+const AccountGate = lazy(() =>
+  import("./timetable/Account").then((module) => ({
+    default: module.AccountGate,
+  })),
+);
 const navigation: {
   path: string;
   label: string;
@@ -120,7 +124,10 @@ function Settings({
       {user ? (
         <section className="panel settings-panel account-summary">
           <h2>Your account</h2>
-          <p>Signed in as {user.email}. Private timetable, calendar and rule settings use this account.</p>
+          <p>
+            Signed in as {user.email}. Private timetable, calendar and rule
+            settings use this account.
+          </p>
         </section>
       ) : (
         <AccountGate destination="/settings" />
@@ -184,7 +191,9 @@ function Settings({
           <div>
             <h3>Personal rule overrides</h3>
             <p>
-              Advanced JSON editor for personal rule overrides. Validation, provisional labels and revision-aware account saving are preserved.
+              Advanced JSON editor for personal rule overrides. Validation,
+              provisional labels and revision-aware account saving are
+              preserved.
             </p>
           </div>
           <button
@@ -564,11 +573,11 @@ function SharedWorkspace() {
             <kbd className="sidebar-text">‹</kbd>
           </button>
           <NavLink className="sidebar-profile" to="/settings">
-            <span className="avatar">{user?.email?.slice(0, 2).toUpperCase() ?? "BB"}</span>
+            <span className="avatar">
+              {user?.email?.slice(0, 2).toUpperCase() ?? "BB"}
+            </span>
             <div className="sidebar-text">
-              <strong>
-                {user?.email ?? "Sign in to your account"}
-              </strong>
+              <strong>{user?.email ?? "Sign in to your account"}</strong>
               <small>Account settings</small>
             </div>
             <span className="sidebar-text">
@@ -655,10 +664,7 @@ function SharedWorkspace() {
               </button>
               {profileOpen && (
                 <div className="profile-popover">
-                  <strong>
-                    {user?.email ??
-                      (preview ? "Demo student" : "Guest account")}
-                  </strong>
+                  <strong>{user?.email ?? "Your account"}</strong>
                   <p>
                     {user
                       ? "Your private BunkBuddy account"
@@ -694,18 +700,22 @@ function SharedWorkspace() {
               <NavLink
                 className="button primary"
                 to={
-                  ["/settings", "/timetable", "/calendar"].includes(
-                    location.pathname,
-                  )
+                  location.pathname === "/settings"
                     ? "/"
-                    : "/planner"
+                    : preview
+                      ? "/planner"
+                      : location.pathname === "/timetable"
+                        ? "/calendar"
+                        : "/timetable"
                 }
               >
-                {["/settings", "/timetable", "/calendar"].includes(
-                  location.pathname,
-                )
+                {location.pathname === "/settings"
                   ? "Back to overview"
-                  : "Set target"}
+                  : preview
+                    ? "Set target"
+                    : location.pathname === "/timetable"
+                      ? "Open calendar"
+                      : "Manage timetable"}
               </NavLink>
             </div>
           </div>
