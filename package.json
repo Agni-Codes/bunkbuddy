@@ -23,7 +23,7 @@
     "*.{json,md,yml,yaml,html}": "prettier --write"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.6.1",
+    "@electric-sql/pglite": "^0.6.3",
     "@eslint/js": "^10.0.1",
     "@lhci/cli": "0.16.1",
     "@playwright/test": "^1.65.0",
