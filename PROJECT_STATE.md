@@ -1,6 +1,6 @@
 # BunkBuddy project state
 
-Verified on December 12, 2026 (Asia/Calcutta). This record supersedes the historical PR #17 preparation status. Merged code, release acceptance and hosted deployment remain separate.
+Stage 3 status — December 16, 2026 (Asia/Calcutta): the worktree was clean apart from the A1/A2 evidence, now committed on `stage3/evidence` (`6224d19`), based on `origin/main` `6e1ff81`. Earlier milestone/Lighthouse sections below are historical; the Stage 3 evidence at the end is current. Hosted acceptance remains pending.
 
 ## Verified integration baseline
 
@@ -39,3 +39,38 @@ The root specification's input-latency target remains unchanged. This explicitly
 Hosted Supabase migrations, Auth/Storage acceptance, academic API/container deployment, source cleanup and production manual acceptance remain separate owner work. The inherited development-only glob finding remains documented in the merged audit; this task does not change dependencies.
 
 TCS integration, portal automation and external calendar sync remain deferred. University rules remain editable and provisional; academic sources remain unverified until reviewed. No university dates or academic rules change.
+
+## Stage 3 preparation evidence — December 16, 2026
+
+- **A1: PASS.** Both API and web environment files are Git-ignored; the working tree was clean before this evidence append.
+- **A2: PASS.** Five hosted migration version/name records match the five migration files in `origin/main`. No sixth migration file. Local `main` was outdated; the Stage 3 worktree uses `origin/main` commit `4a97613`.
+- **Note:** Historical SQL-content equality cannot be independently verified from hosted migration metadata alone.
+
+## Stage 3 execution evidence — December 16, 2026
+
+- 2026-12-16 | S0 | PASS | Preserved the six-line A1/A2 append, committed it on stage3/evidence and rebased onto freshly fetched origin/main 6e1ff81 after PR #27 merged. Resolved only PROJECT_STATE.md by retaining main text plus the unchanged evidence. Five migration files and PROJECT_STATE.md exist; tree clean. | [evidence commit](https://github.com/Agni-Codes/bunkbuddy/commit/6224d19166eafe038a80525fd215b7b1f5bedc0b)
+- 2026-12-16 | S1 | PASS | Static environment/key-handling audit: three public web settings, four API settings, shared root example and no real hard-coded Supabase URL/project/key signatures found in 180 tracked text files. No credential logging found. Private env values were not inspected; both env files were absent at audit time. The public anon-key input has no wrong-key guard; correct placement remains an owner check. | [web readers](apps/web/src/lib/supabase.ts#L2), [API readers](apps/academic-api/src/server.ts#L7), [shared example](.env.example#L2)
+- 2026-12-16 | S2 initial attempt | FAIL | A command-location probe triggered pnpm automatic dependency installation and failed with sandbox EPERM. No dependency directories or tracked changes resulted; the attempt stopped. This was not a successful install or API startup. | [package scripts](apps/academic-api/package.json#L5)
+- 2026-12-16 | S2 final report | PASS | Source-checked PowerShell run instructions: Node 24, pnpm 11.25.0, API default 3001, web default 5173, GET /healthz, explicit API env-file loading and automatic local PDF/OCR worker startup. Final check ran no install/server and inspected no env values. | [API startup](apps/academic-api/src/server.ts#L19), [health handler](apps/academic-api/src/app.ts#L225), [worker startup](apps/academic-api/src/extraction/isolated.ts#L28)
+- 2026-12-16 | S3 | FAIL | No standalone CSV, text PDF or text-bearing image exists in the Stage 3 worktree, including ignored output outside dependencies/builds. Existing test payloads/generators are synthetic in-memory examples with no personal data. Three standalone fixtures are missing and will be created in S4: acceptance-timetable.csv, acceptance-calendar-text.pdf and acceptance-calendar-ocr.png. Nothing was generated or uploaded. | [CSV payload](e2e/sources-csv.spec.ts#L125), [text PDF generator](e2e/support/calendar-fixture.ts#L98), [OCR image generator](apps/academic-api/src/extraction/provider.test.ts#L44)
+
+### S2 commands retained for manual gates
+
+Run these later in owner-controlled PowerShell terminals after the dev env files have been configured. These are instructions, not evidence that the services started. The API reads process.env and needs explicit env-file loading; it does not automatically load its .env through the package start script.
+
+- In each terminal, first run: `Set-Location -LiteralPath 'D:\BunkBuddy\stage3-acceptance'`.
+- Install once: `pnpm install --frozen-lockfile`.
+- API, terminal 1: `pnpm --filter @bunkbuddy/academic-api exec node --env-file=.env --import=tsx src/server.ts`.
+- Web, terminal 2: `pnpm --filter @bunkbuddy/web dev --host localhost --port 5173 --strictPort`.
+- Health, another terminal: `Invoke-RestMethod -Method Get -Uri 'http://localhost:3001/healthz'`.
+- Set the public web VITE_ACADEMIC_API_URL to the API listener, http://localhost:3001; set API ACADEMIC_ALLOWED_ORIGINS to the exact browser origin, http://localhost:5173. ACADEMIC_API_PORT is optional with default 3001; omit it rather than leave an empty value when using the default. Changing a port requires matching the corresponding local URL/origin. Restart the relevant process after env-file changes.
+- Web apps/web/.env.local uses VITE_SUPABASE_URL (dev Project URL), VITE_SUPABASE_ANON_KEY (dev anon/publishable key) and VITE_ACADEMIC_API_URL (local API URL). API apps/academic-api/.env uses SUPABASE_URL (same dev Project URL), SUPABASE_SERVICE_ROLE_KEY (dev server-only credential), ACADEMIC_ALLOWED_ORIGINS and optional ACADEMIC_API_PORT. Project values come from dev Settings/API Keys or the owner password manager; no values are recorded here. The API reads no anon-key variable.
+- The API forks worker.mjs on extraction/page-render requests; that child loads local PDF.js/Tesseract assets and receives no service credentials. No separate worker command is needed.
+
+### Browser smoke notes and outstanding acceptance
+
+- Minor UX defect, deferred to a later small PR: the signed-out Calendar and Settings account gates reuse timetable-specific account wording. No wording or application code was changed during this phase.
+- Resolved: cached callback-code metadata appeared during a browser check, so that check paused. A clean reload cleared the callback parameter from URL/link metadata; subsequent browser text was masked and the read-only recheck continued. No callback value is included in this record.
+- The owner reported correcting the env files and signing in; their values were not opened or independently audited. The recheck observed a signed-in account, academic rules loading with a Save control, and authenticated Timetable/Calendar empty states with no available semester. The session survived a Calendar refresh and navigation back to Settings. No Save, create, upload, delete or sign-out action was taken.
+- Still open: the read-only GET to http://localhost:3001/healthz returned ERR_CONNECTION_REFUSED. A different configured API port remains possible and was not verified. API process/port/health must be confirmed before acceptance; S2 is an instructions-only PASS, not a runtime-health PASS.
+- Hosted writes, two-account isolation, CRUD, CSV/PDF/image/re-import acceptance and populated Today/Week/Month views remain unverified. Cleanup scheduling and object-level hosted migration verification also remain pending. Historical SQL-content equality cannot be established from hosted version/name metadata alone.
