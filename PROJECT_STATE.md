@@ -39,3 +39,9 @@ The root specification's input-latency target remains unchanged. This explicitly
 Hosted Supabase migrations, Auth/Storage acceptance, academic API/container deployment, source cleanup and production manual acceptance remain separate owner work. The inherited development-only glob finding remains documented in the merged audit; this task does not change dependencies.
 
 TCS integration, portal automation and external calendar sync remain deferred. University rules remain editable and provisional; academic sources remain unverified until reviewed. No university dates or academic rules change.
+
+## Stage 3 preparation evidence — December 16, 2026
+
+- **A1: PASS.** Both API and web environment files are Git-ignored; the working tree was clean before this evidence append.
+- **A2: PASS.** Five hosted migration version/name records match the five migration files in `origin/main`. No sixth migration file. Local `main` was outdated; the Stage 3 worktree uses `origin/main` commit `4a97613`.
+- **Note:** Historical SQL-content equality cannot be independently verified from hosted migration metadata alone.
