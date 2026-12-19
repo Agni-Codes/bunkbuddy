@@ -59,6 +59,102 @@ const keyFor = (table) =>
 const ownerFor = (table) => (table === "profiles" ? "id" : "user_id");
 const idsFor = (ctx, table) => [...(ctx.created.get(table) ?? [])];
 const headers = { Prefer: "return=representation" };
+const compositeKeys = {
+  timetable_import_rows: ["batch_id", "row_number"],
+  calendar_event_links: ["family_id", "event_id"],
+};
+const timetableTables = [
+  "timetable_exceptions",
+  "timetable_entries",
+  "timetable_versions",
+  "academic_sections",
+];
+const deletableTables = [
+  "assessment_scores",
+  "attendance",
+  "grade_results",
+  "assessment_components",
+  "targets",
+  "subjects",
+  "academic_settings",
+  "semesters",
+];
+const identityFor = (table, row) =>
+  Object.fromEntries(
+    (compositeKeys[table] ?? [keyFor(table)]).map((key) => [key, row[key]]),
+  );
+const identityQuery = (identity) =>
+  Object.fromEntries(
+    Object.entries(identity).map(([key, value]) => [key, "eq." + value]),
+  );
+const identityToken = (table, row) =>
+  compositeKeys[table]
+    ? JSON.stringify(identityFor(table, row))
+    : row[keyFor(table)];
+const canonical = (value) =>
+  JSON.stringify(value, (_key, item) =>
+    item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.keys(item)
+            .sort()
+            .map((key) => [key, item[key]]),
+        )
+      : item,
+  );
+const sameRows = (left, right) =>
+  canonical(left.map(canonical).sort()) ===
+  canonical(right.map(canonical).sort());
+
+function probeRows(ctx, table, row) {
+  return (ctx.databaseProbes ?? []).some(
+    (probe) =>
+      probe.table === table &&
+      probe.newRow &&
+      Object.entries(probe.identity).every(
+        ([key, value]) => row[key] === value,
+      ),
+  );
+}
+
+function ledgerQuery(ctx, table) {
+  const ids = idsFor(ctx, table);
+  if (!compositeKeys[table])
+    return { [keyFor(table)]: "in.(" + ids.join(",") + ")" };
+  return {
+    or:
+      "(" +
+      ids
+        .map(
+          (id) =>
+            "and(" +
+            Object.entries(JSON.parse(id))
+              .map(([key, value]) => key + ".eq." + value)
+              .join(",") +
+            ")",
+        )
+        .join(",") +
+      ")",
+  };
+}
+
+// These errors are authoritative rejections of a single transactional table write.
+// Transport errors and unknown responses remain pending for final reconciliation.
+function nonwrite(response) {
+  return (
+    !response.ok &&
+    [
+      "42501",
+      "23502",
+      "23503",
+      "23505",
+      "23514",
+      "22023",
+      "22P02",
+      "PGRST102",
+      "PGRST204",
+    ].includes(response.data?.code)
+  );
+}
 
 function ok(ctx, response, reason) {
   ctx.assert(response.ok, reason);
@@ -241,6 +337,19 @@ async function upload(ctx, path, fixture, mime, extraHeaders = {}) {
   // reconciled by the finally cleanup using the exact idempotency identity.
   ctx.track("academic_sources", id);
   ctx.sources.set(id, { id, semester_id: ctx.scope.semester });
+  ctx.security.reserve({
+    kind: "source",
+    bucket: "academic-sources",
+    path:
+      ctx.users.A.id +
+      "/" +
+      id +
+      "/original." +
+      (mime === "application/pdf" ? "pdf" : "png"),
+    sourceId: id,
+    operation: "INSERT",
+    expected: true,
+  });
   const form = new globalThis.FormData();
   form.append(
     "file",
@@ -420,8 +529,45 @@ function scopedQuery(ctx, table) {
 
 async function discover(ctx) {
   for (const table of TABLES.slice(11)) {
-    for (const row of await rows(ctx, table, scopedQuery(ctx, table)))
-      ctx.track(table, row[keyFor(table)]);
+    const inspected = await ctx.check(
+      "Discover run-owned " + table,
+      async () => {
+        for (const row of await rows(ctx, table, scopedQuery(ctx, table)))
+          if (!probeRows(ctx, table, row))
+            ctx.track(table, identityToken(table, row));
+      },
+    );
+    if (!inspected)
+      manualPlanned(
+        ctx,
+        table,
+        "Descendant discovery failed; inspect only this run's exact recorded identities and parent scope.",
+      );
+  }
+}
+
+function plannedIdentity(table, id) {
+  return compositeKeys[table] ? JSON.parse(id) : { [keyFor(table)]: id };
+}
+
+function manualPlanned(ctx, table, reason) {
+  const identities = idsFor(ctx, table).map((id) => plannedIdentity(table, id));
+  // If a derived row could not be discovered, identify its exact run parent;
+  // never invent a child ID or widen automatic cleanup to an owner-wide query.
+  if (!identities.length && ctx.scope?.semester) {
+    identities.push({ id: ctx.scope.semester });
+    reason = table + ": " + reason;
+    table = "semesters";
+  }
+  for (const identity of identities) {
+    const attempt = ctx.security.reserve({
+      kind: "row",
+      table,
+      identity,
+      operation: "DELETE",
+      expected: true,
+    });
+    ctx.security.manual(attempt, reason);
   }
 }
 
@@ -449,15 +595,18 @@ function forgedInsert(ctx, table, sample) {
             };
   const key = keyFor(table);
   if (!["profiles", "academic_settings"].includes(table)) {
-    body[key] = randomUUID();
-    // This ledger also includes failed probes. Exact-ID reconciliation counts
-    // only rows that actually exist, and can clean an unexpected successful write.
-    ctx.track(table, body[key]);
+    if (table === "timetable_import_rows") {
+      body.row_number = randomInt(100_000_000, 1_000_000_000);
+      body.new_entry_id = randomUUID();
+    } else body[key] = randomUUID();
   }
+  if (table === "semesters")
+    body.number = randomInt(100_000_000, 1_000_000_000);
   return body;
 }
 
 export async function runCoverage(ctx) {
+  ctx.databaseProbes ??= [];
   await ctx.check(
     "Database fixture creation through permitted APIs",
     async () => {
@@ -472,9 +621,10 @@ export async function runCoverage(ctx) {
   );
   for (const table of TABLES) {
     const sync = table.startsWith("sync_");
-    await ctx.check("Database " + table, async () => {
-      const query = scopedQuery(ctx, table),
-        own = await rows(ctx, table, query);
+    const query = scopedQuery(ctx, table);
+    let own;
+    await ctx.check("Database " + table + " read isolation", async () => {
+      own = await rows(ctx, table, query);
       ctx.assert(
         sync || own.length > 0,
         "Owner positive-control row is missing; isolation is not proven",
@@ -484,46 +634,106 @@ export async function runCoverage(ctx) {
         hidden.length === 0,
         "Cross-user read exposed another account's rows",
       );
+    });
+    await ctx.check("Database " + table + " INSERT denial", async () => {
+      own ??= await rows(ctx, table, query);
+      ctx.assert(
+        sync || own.length > 0,
+        "INSERT probe needs its owner control row",
+      );
+      const body = forgedInsert(ctx, table, sync ? undefined : own[0]);
+      const identity = identityFor(table, body);
+      const newRow = !["profiles", "academic_settings"].includes(table);
+      const attempt = ctx.security.reserve({
+        kind: "row",
+        table,
+        identity,
+        operation: "INSERT",
+        newRow,
+        ...(table === "profiles" ? { existingProfile: true } : {}),
+      });
+      ctx.databaseProbes.push({
+        attempt,
+        table,
+        identity,
+        body,
+        newRow,
+        baseline: !newRow ? JSON.parse(canonical(own)) : undefined,
+      });
       const probe = await ctx.rest(table, {
         user: "B",
         method: "POST",
-        body: forgedInsert(ctx, table, sync ? undefined : own[0]),
+        body,
         headers,
       });
+      if (probe.ok) ctx.security.allowed(attempt);
+      else if (nonwrite(probe)) ctx.security.denied(attempt);
       ctx.assert(
         !probe.ok && probe.data?.code === "42501",
         "Forged insert was not rejected by authorization",
       );
-      const before = JSON.stringify(own),
-        owner = ownerFor(table);
-      const updateQuery = { ...query };
-      if (!sync && own.length)
-        updateQuery[keyFor(table)] = "eq." + own[0][keyFor(table)];
-      else updateQuery[keyFor(table)] = "eq." + randomUUID();
+    });
+    await ctx.check("Database " + table + " UPDATE denial", async () => {
+      own ??= await rows(ctx, table, query);
+      ctx.assert(
+        sync || own.length > 0,
+        "UPDATE probe needs its owner control row",
+      );
+      const identity = sync ? { id: randomUUID() } : identityFor(table, own[0]);
+      const updateQuery = {
+        ...identityQuery(identity),
+        [ownerFor(table)]: "eq." + ctx.users.A.id,
+      };
+      const baseline = JSON.parse(
+        canonical(await rows(ctx, table, updateQuery)),
+      );
+      ctx.assert(
+        sync || baseline.length === 1,
+        "UPDATE target is not one exact owner row",
+      );
+      const attempt = ctx.security.reserve({
+        kind: "row",
+        table,
+        identity,
+        operation: "UPDATE",
+        newRow: false,
+        ...(table === "profiles" ? { existingProfile: true } : {}),
+      });
+      ctx.databaseProbes.push({
+        attempt,
+        table,
+        identity,
+        baseline,
+        newRow: false,
+      });
       const update = await ctx.rest(table, {
         user: "B",
         method: "PATCH",
         query: updateQuery,
         headers,
-        body: { [owner]: ctx.users.A.id },
+        body: { [ownerFor(table)]: ctx.users.A.id },
       });
       const denied = !update.ok && update.data?.code === "42501";
       const invisible =
         update.ok && Array.isArray(update.data) && update.data.length === 0;
+      if (update.ok && (sync || !invisible)) ctx.security.allowed(attempt);
+      else if (nonwrite(update)) ctx.security.denied(attempt);
+      const unchanged = sameRows(await rows(ctx, table, updateQuery), baseline);
+      if (!unchanged) ctx.security.allowed(attempt);
+      if (invisible && unchanged && !sync) ctx.security.resolved(attempt);
+      if (table === "profiles" && unchanged && update.ok)
+        ctx.security.resolved(attempt);
       ctx.assert(
-        denied || (!sync && invisible),
+        denied || (!sync && invisible && unchanged),
         "Cross-user update was not denied",
       );
-      ctx.assert(
-        JSON.stringify(await rows(ctx, table, query)) === before,
-        "Cross-user update changed owner data",
-      );
+      ctx.assert(unchanged, "Cross-user update changed owner data");
     });
     if (sync) ctx.write("LIMIT " + table + ": " + SYNC_LIMIT);
   }
 }
 
-async function hardDelete(ctx, table, id) {
+async function hardDelete(ctx, table, id, requireReceipt = false) {
   const result = await ctx.rest(table, {
     method: "DELETE",
     headers,
@@ -533,6 +743,16 @@ async function hardDelete(ctx, table, id) {
     },
   });
   ctx.assert(result.ok, "Synthetic row cleanup failed");
+  if (requireReceipt)
+    ctx.assert(
+      Array.isArray(result.data) &&
+        result.data.some(
+          (row) =>
+            row[keyFor(table)] === id &&
+            row[ownerFor(table)] === ctx.users.A.id,
+        ),
+      "Unexpected row deletion lacks an exact positive receipt",
+    );
   ctx.assert(
     (
       await rows(ctx, table, {
@@ -544,38 +764,255 @@ async function hardDelete(ctx, table, id) {
   );
 }
 
+async function cleanProbeInsert(ctx, probe) {
+  const { attempt, table, identity, body } = probe;
+  const found = await rows(ctx, table, identityQuery(identity));
+  if (!found.length) {
+    ctx.security.manual(
+      attempt,
+      "The unexpected INSERT is not visible; absence cannot be proven under a failed authorization boundary.",
+    );
+    return;
+  }
+  // A lost response is not permission to forget a write confirmed by its
+  // pre-reserved, previously absent identity. Record the failure before cleanup.
+  ctx.security.allowed(attempt);
+  ctx.assert(
+    found.length === 1,
+    "Probe identity matched more than one row; cleanup refused",
+  );
+  const row = found[0];
+  ctx.assert(
+    row[ownerFor(table)] === ctx.users.A.id,
+    "Probe row ownership changed; cleanup refused",
+  );
+  if (deletableTables.includes(table)) {
+    ctx.assert(
+      Object.entries(body).every(
+        ([key, value]) => canonical(row[key]) === canonical(value),
+      ),
+      "Probe row changed since its reserved write; cleanup refused",
+    );
+    if (table === "semesters")
+      ctx.assert(
+        row.label?.startsWith(ctx.prefix + "-") &&
+          row.id !== ctx.scope.semester,
+        "Extra semester does not match its synthetic identity",
+      );
+    await hardDelete(ctx, table, row[keyFor(table)], true);
+    ctx.security.resolved(attempt);
+  } else if (timetableTables.includes(table)) {
+    ctx.assert(
+      row.semester_id === ctx.scope.semester &&
+        (table === "academic_sections" ||
+          row.section_id === ctx.scope.section) &&
+        (!["timetable_entries", "timetable_exceptions"].includes(table) ||
+          row.version_id === ctx.scope.version),
+      "Probe timetable row has an unfamiliar parent; cleanup refused",
+    );
+    if (!row.deleted_at) {
+      const result = ok(
+        ctx,
+        await ctx.rpc("m4b_save_timetable", {
+          p_entity: table,
+          p_id: row.id,
+          p_expected_revision: row.revision,
+          p_data: { deleted_at: new Date().toISOString() },
+          p_acknowledge_conflicts: false,
+        }),
+        "Probe timetable retirement failed",
+      );
+      ctx.assert(
+        result?.applied === true,
+        "Probe timetable retirement was not applied",
+      );
+    }
+    const latest = await rows(ctx, table, identityQuery(identity));
+    ctx.assert(
+      latest.length === 1 && !!latest[0].deleted_at,
+      "Probe timetable retirement was not confirmed",
+    );
+    ctx.security.manual(
+      attempt,
+      "Safely retired, unexpected probe tombstone remains; inspect this exact row.",
+    );
+  } else if (table === "academic_sources") {
+    ctx.assert(
+      row.semester_id === ctx.scope.semester &&
+        row.original_filename?.startsWith(ctx.prefix + "-") &&
+        ["pdf", "png", "jpg", "csv"].some(
+          (extension) =>
+            row.object_key ===
+            ctx.users.A.id + "/" + row.id + "/original." + extension,
+        ),
+      "Probe source does not match its reserved object scope; cleanup refused",
+    );
+    ctx.sources.set(row.id, row);
+    await ctx.cleanupSource(row.id);
+    ctx.security.manual(
+      attempt,
+      "Safely retired, unexpected probe tombstone remains; inspect this exact row.",
+    );
+  } else {
+    ctx.security.manual(
+      attempt,
+      "This table has no permitted automatic row removal path; inspect the exact probe identity.",
+    );
+    return;
+  }
+}
+
+async function cleanupProbeInserts(ctx) {
+  const order = ["academic_sources", ...timetableTables, ...deletableTables];
+  const probes = (ctx.databaseProbes ?? [])
+    .filter(
+      (probe) =>
+        probe.newRow && !["denied", "resolved"].includes(probe.attempt.state),
+    )
+    .sort((a, b) => {
+      const priority = (table) =>
+        order.includes(table) ? order.indexOf(table) : order.length;
+      return priority(a.table) - priority(b.table);
+    });
+  for (const probe of probes) {
+    const cleaned = await ctx.check(
+      "Cleanup unexpected INSERT " + probe.table,
+      () => cleanProbeInsert(ctx, probe),
+    );
+    if (!cleaned)
+      ctx.security.manual(
+        probe.attempt,
+        "Automatic cleanup could not confirm safe removal; inspect this exact row identity.",
+      );
+  }
+}
+
+async function reconcileProbes(ctx) {
+  for (const probe of ctx.databaseProbes ?? []) {
+    const { attempt, table, identity } = probe;
+    if (["denied", "resolved"].includes(attempt.state) || probe.newRow)
+      continue;
+    if (probe.inspectionFailed) continue;
+    const checked = await ctx.check(
+      "Cleanup reconcile " + table + " " + attempt.resource.operation,
+      async () => {
+        const found = await rows(ctx, table, identityQuery(identity));
+        if (!found.length) {
+          ctx.security.resolved(attempt);
+          return;
+        }
+        if (
+          attempt.resource.operation === "UPDATE" &&
+          table === "profiles" &&
+          sameRows(found, probe.baseline)
+        ) {
+          ctx.security.resolved(attempt);
+          return;
+        }
+        if (
+          attempt.resource.operation === "UPDATE" &&
+          found.length === 1 &&
+          found[0].user_id === ctx.users.A.id &&
+          found[0].semester_id === ctx.scope.semester &&
+          ((timetableTables.includes(table) && !!found[0].deleted_at) ||
+            (table === "academic_sources" &&
+              ctx.sources.has(found[0].id) &&
+              found[0].status === "deleted"))
+        ) {
+          ctx.security.resolved(attempt);
+          return;
+        }
+        ctx.security.manual(
+          attempt,
+          table === "profiles"
+            ? "Existing profile data must not be deleted or blindly restored; compare this exact profile in Table Editor."
+            : "The probe target remains and cannot be safely removed or restored automatically; inspect its exact identity.",
+        );
+      },
+    );
+    if (!checked)
+      ctx.security.manual(
+        attempt,
+        "Final probe reconciliation failed; inspect this exact row identity.",
+      );
+  }
+}
+
+async function inspectProbeUpdates(ctx) {
+  for (const probe of ctx.databaseProbes ?? []) {
+    const { attempt, table, identity, baseline } = probe;
+    if (
+      attempt.resource.operation !== "UPDATE" ||
+      probe.observedBeforeCleanup ||
+      ["denied", "resolved"].includes(attempt.state)
+    )
+      continue;
+    probe.observedBeforeCleanup = true;
+    const inspected = await ctx.check(
+      "Inspect attempted UPDATE before cleanup " + table,
+      async () => {
+        const found = await rows(ctx, table, identityQuery(identity));
+        if (!sameRows(found, baseline)) ctx.security.allowed(attempt);
+        if (
+          (table === "profiles" && sameRows(found, baseline)) ||
+          (table.startsWith("sync_") && !found.length)
+        )
+          ctx.security.resolved(attempt);
+      },
+    );
+    if (!inspected) {
+      probe.inspectionFailed = true;
+      ctx.security.manual(
+        attempt,
+        "UPDATE effects could not be inspected before cleanup; compare this exact target with its synthetic scope.",
+      );
+    }
+  }
+}
+
+export async function inspectCoverage(ctx) {
+  await inspectProbeUpdates(ctx);
+}
+
 export async function cleanupCoverage(ctx) {
   if (!ctx.scope) return;
+  await inspectProbeUpdates(ctx);
   // Refresh only rows underneath this run's exact semester/record identities,
   // including writes whose HTTP response may have been lost.
   await ctx.check("Cleanup discover run-owned records", () => discover(ctx));
-  for (const table of [
-    "timetable_exceptions",
-    "timetable_entries",
-    "timetable_versions",
-    "academic_sections",
-  ]) {
-    await ctx.check("Cleanup " + table, async () => {
-      for (const row of await rows(ctx, table, scopedQuery(ctx, table))) {
-        if (!row.deleted_at)
-          await save(
-            ctx,
-            table,
-            row.id,
-            { deleted_at: new Date().toISOString() },
-            row.revision,
+  await cleanupProbeInserts(ctx);
+  for (const table of timetableTables) {
+    for (const id of idsFor(ctx, table))
+      await plannedCleanup(ctx, table, { id }, "UPDATE", async () => {
+        const found = await rows(ctx, table, {
+          id: "eq." + id,
+          user_id: "eq." + ctx.users.A.id,
+        });
+        for (const row of found) {
+          ctx.assert(
+            row.semester_id === ctx.scope.semester,
+            "Timetable cleanup parent changed; retirement refused",
           );
-      }
-      ctx.assert(
-        (
-          await rows(ctx, table, {
-            ...scopedQuery(ctx, table),
-            deleted_at: "is.null",
-          })
-        ).length === 0,
-        "Live timetable data remains after cleanup",
-      );
-    });
+          if (!row.deleted_at)
+            await save(
+              ctx,
+              table,
+              row.id,
+              { deleted_at: new Date().toISOString() },
+              row.revision,
+            );
+        }
+        ctx.assert(
+          (
+            await rows(ctx, table, {
+              id: "eq." + id,
+              user_id: "eq." + ctx.users.A.id,
+              deleted_at: "is.null",
+            })
+          ).length === 0,
+          "Live timetable data remains after cleanup",
+        );
+      });
   }
   for (const table of [
     "assessment_scores",
@@ -585,25 +1022,35 @@ export async function cleanupCoverage(ctx) {
     "targets",
     "subjects",
   ]) {
-    await ctx.check("Cleanup " + table, async () => {
-      for (const id of idsFor(ctx, table)) await hardDelete(ctx, table, id);
-    });
+    for (const id of idsFor(ctx, table))
+      await plannedCleanup(ctx, table, { [keyFor(table)]: id }, "DELETE", () =>
+        hardDelete(ctx, table, id),
+      );
   }
   if (ctx.synthetic?.settingsCreated) {
-    await ctx.check("Cleanup synthetic academic_settings", async () => {
-      const own = await rows(ctx, "academic_settings", {
-        user_id: "eq." + ctx.users.A.id,
-      });
-      if (!own.length) return;
-      ctx.assert(
-        own.length === 1 && own[0].config?.acceptance_run === ctx.prefix,
-        "Settings changed since this run created them; refusing cleanup",
-      );
-      await hardDelete(ctx, "academic_settings", ctx.users.A.id);
-    });
+    await plannedCleanup(
+      ctx,
+      "academic_settings",
+      { user_id: ctx.users.A.id },
+      "DELETE",
+      async () => {
+        const own = await rows(ctx, "academic_settings", {
+          user_id: "eq." + ctx.users.A.id,
+        });
+        if (!own.length) return;
+        ctx.assert(
+          own.length === 1 && own[0].config?.acceptance_run === ctx.prefix,
+          "Settings changed since this run created them; refusing cleanup",
+        );
+        await hardDelete(ctx, "academic_settings", ctx.users.A.id);
+      },
+    );
   }
-  await ctx.check(
-    "Cleanup semester or retain referenced synthetic parent",
+  await plannedCleanup(
+    ctx,
+    "semesters",
+    { id: ctx.scope.semester },
+    "DELETE",
     async () => {
       const response = await ctx.rest("semesters", {
         method: "DELETE",
@@ -620,45 +1067,90 @@ export async function cleanupCoverage(ctx) {
       );
     },
   );
+  await reconcileProbes(ctx);
+}
+
+async function plannedCleanup(ctx, table, identity, operation, work) {
+  const attempt = ctx.security.reserve({
+    kind: "row",
+    table,
+    identity,
+    operation,
+    expected: true,
+  });
+  const cleaned = await ctx.check(
+    "Cleanup " + table + " " + Object.values(identity).join("/"),
+    async () => {
+      await work();
+      ctx.security.resolved(attempt);
+    },
+  );
+  if (!cleaned)
+    ctx.security.manual(
+      attempt,
+      "Planned fixture cleanup failed; inspect this exact run-owned identity before any manual removal.",
+    );
 }
 
 export async function retainedCoverage(ctx) {
   if (!ctx.scope) return { total: 0, counts: {} };
   await discover(ctx); // Include immutable cleanup revisions generated above.
   const counts = {};
+  let complete = true;
   for (const [table, ids] of ctx.created) {
     if (!TABLES.includes(table) || !ids.size) continue;
-    const found = await rows(ctx, table, {
-      [keyFor(table)]: "in.(" + [...ids].join(",") + ")",
-      [ownerFor(table)]: "eq." + ctx.users.A.id,
-    });
-    if (!found.length) continue;
-    const retained = {
-      semesters: () => true, // Exact run parent retained by restrictive foreign keys.
-      academic_sections: (r) => !!r.deleted_at,
-      timetable_versions: (r) => !!r.deleted_at,
-      timetable_entries: (r) => !!r.deleted_at,
-      timetable_exceptions: (r) => !!r.deleted_at,
-      calendar_revisions: () => true,
-      academic_sources: (r) => r.status === "deleted",
-      timetable_import_batches: (r) =>
-        ["discarded", "committed"].includes(r.status),
-      extraction_runs: (r) => ["erased", "cancelled"].includes(r.status),
-      event_candidates: (r) => r.status === "erased",
-      academic_review_actions: () => true,
-      calendar_source_families: () => true,
-      calendar_source_versions: (r) => r.document_sha === null,
-      calendar_reimports: (r) => ["cancelled", "applied"].includes(r.status),
-      calendar_changes: (r) => r.before_event === null && r.decision === null,
-      academic_event_history: (r) =>
-        r.before_value === null && r.after_value === null,
-      calendar_import_actions: () => true,
-    }[table];
-    ctx.assert(
-      retained && found.every(retained),
-      "Unexpected live fixture data remains; it is not retained-by-design metadata",
+    const inspected = await ctx.check(
+      "Inventory retained " + table,
+      async () => {
+        const found = (
+          await rows(ctx, table, {
+            ...ledgerQuery(ctx, table),
+            [ownerFor(table)]: "eq." + ctx.users.A.id,
+          })
+        ).filter((row) => !probeRows(ctx, table, row));
+        if (!found.length) return;
+        const retained = {
+          semesters: () => true, // Exact run parent retained by restrictive foreign keys.
+          academic_sections: (r) => !!r.deleted_at,
+          timetable_versions: (r) => !!r.deleted_at,
+          timetable_entries: (r) => !!r.deleted_at,
+          timetable_exceptions: (r) => !!r.deleted_at,
+          calendar_revisions: () => true,
+          academic_sources: (r) => r.status === "deleted",
+          timetable_import_batches: (r) =>
+            ["discarded", "committed"].includes(r.status),
+          extraction_runs: (r) => ["erased", "cancelled"].includes(r.status),
+          event_candidates: (r) => r.status === "erased",
+          academic_review_actions: () => true,
+          calendar_source_families: () => true,
+          calendar_source_versions: (r) => r.document_sha === null,
+          calendar_reimports: (r) =>
+            ["cancelled", "applied"].includes(r.status),
+          calendar_changes: (r) =>
+            r.before_event === null && r.decision === null,
+          academic_event_history: (r) =>
+            r.before_value === null && r.after_value === null,
+          calendar_import_actions: () => true,
+        }[table];
+        ctx.assert(
+          retained && found.every(retained),
+          "Unexpected live fixture data remains; it is not retained-by-design metadata",
+        );
+        counts[table] = found.length;
+      },
     );
-    counts[table] = found.length;
+    if (!inspected) {
+      complete = false;
+      manualPlanned(
+        ctx,
+        table,
+        "Retained metadata could not be safely inventoried; inspect only these exact run-owned identities.",
+      );
+    }
   }
+  ctx.assert(
+    complete,
+    "Retained fixture inventory is incomplete or contains unexpected live data",
+  );
   return { total: Object.values(counts).reduce((a, b) => a + b, 0), counts };
 }

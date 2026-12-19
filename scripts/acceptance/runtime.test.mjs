@@ -54,13 +54,22 @@ test("authentication failure emits sanitized failure and no fabricated fixture r
   assert.ok(!output.join("\n").includes("example.invalid"));
 });
 
-function backend() {
-  const state = { source: null, bytes: null, calls: [], cleanup: false };
+function backend(behavior = {}) {
+  const state = {
+    source: null,
+    bytes: null,
+    calls: [],
+    cleanup: false,
+    roguePath: null,
+    putBytes: null,
+    sourceMissing: false,
+    deletedObjectReads: 0,
+  };
   const fetch = async (url, options) => {
     const path = url.pathname;
     const method = options.method;
     const auth = options.headers.get("Authorization");
-    state.calls.push({ path, method, auth });
+    state.calls.push({ path, method, auth, body: options.body });
     if (path === "/auth/v1/token") {
       const body = JSON.parse(options.body);
       const who = body.email.startsWith("synthetic-a") ? "a" : "b";
@@ -89,37 +98,113 @@ function backend() {
       return Response.json({ batch: { id }, rows: [] });
     }
     if (path === "/rest/v1/academic_sources")
-      return Response.json(state.source ? [state.source] : []);
+      return Response.json(
+        state.source && !state.sourceMissing ? [state.source] : [],
+      );
     if (path.startsWith("/v1/sources/")) {
-      if (auth === "Bearer synthetic-token-b")
+      if (auth === "Bearer synthetic-token-b") {
+        if (method === "DELETE" && behavior.apiDeleteAllowed) {
+          if (behavior.apiDeleteLosesMetadata) state.sourceMissing = true;
+          if (behavior.apiDeleteRetiresSource) {
+            state.source.status = "deleted";
+            state.source.original_filename = null;
+            state.source.revision++;
+          }
+          return Response.json({ ...state.source });
+        }
+        if (method === "DELETE" && behavior.deniedDeleteMutatesMetadata) {
+          state.source.revision++;
+          state.ownerReadFails = true;
+        }
         return Response.json({}, { status: 404 });
+      }
       if (path.endsWith("/deletion-plan"))
         return Response.json({
           source_revision: state.source.revision,
           events: [],
         });
       if (method === "DELETE") {
+        if (behavior.cleanupFails) return Response.json({}, { status: 503 });
         state.source.status = "deleted";
         state.source.original_filename = null;
         state.source.revision++;
         return Response.json(state.source);
       }
-      if (path.endsWith("/file"))
-        return state.source.status === "deleted"
+      if (path.endsWith("/file")) {
+        if (state.ownerReadFails)
+          throw new Error("synthetic-token-a owner file read failed");
+        if (state.putBytes && behavior.ownerFileBodyFailsAfterPut) {
+          const response = new Response(state.bytes);
+          response.arrayBuffer = async () => {
+            throw new Error("synthetic-token-a unreadable owner body");
+          };
+          return response;
+        }
+        return state.sourceMissing || state.source.status === "deleted"
           ? Response.json({}, { status: 409 })
           : new Response(state.bytes);
+      }
     }
-    if (path.startsWith("/storage/v1/object/authenticated/"))
+    if (path.startsWith("/storage/v1/object/authenticated/")) {
+      if (
+        auth === "Bearer synthetic-token-a" &&
+        state.source.status === "deleted"
+      ) {
+        state.deletedObjectReads++;
+        if (behavior.deletedObjectReadFails)
+          throw new Error("synthetic-token-a cleanup verification failed");
+      }
+      if (
+        (behavior.deletedObjectStillDownloads ||
+          (behavior.deletedObjectReappears && state.deletedObjectReads > 1)) &&
+        auth === "Bearer synthetic-token-a" &&
+        state.source.status === "deleted"
+      )
+        return new Response(state.bytes);
       return Response.json({}, { status: 403 });
+    }
     if (path === "/storage/v1/object/list/academic-sources")
       return Response.json([]);
     if (
       path.startsWith("/storage/v1/object/academic-sources") &&
       method === "POST"
-    )
+    ) {
+      if (behavior.insertAllowed) {
+        state.roguePath = path.slice(
+          "/storage/v1/object/academic-sources/".length,
+        );
+        if (behavior.insertLostResponse)
+          throw new Error("synthetic-token-b lost upload response");
+        if (behavior.insertBadJson)
+          return new Response("synthetic-token-b malformed response", {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        if (behavior.insertBodyFails) {
+          const response = Response.json({ Key: state.roguePath });
+          response.arrayBuffer = async () => {
+            throw new Error("synthetic-token-b response stream failed");
+          };
+          return response;
+        }
+        return Response.json({ Key: state.roguePath });
+      }
       return Response.json({}, { status: 403 });
-    if (path === "/storage/v1/object/academic-sources" && method === "DELETE")
+    }
+    if (
+      path.startsWith("/storage/v1/object/academic-sources/") &&
+      method === "PUT"
+    ) {
+      state.putBytes = Buffer.from(options.body);
+      return behavior.updateAllowed
+        ? Response.json({ Key: path })
+        : Response.json({}, { status: 403 });
+    }
+    if (path === "/storage/v1/object/academic-sources" && method === "DELETE") {
+      if (behavior.storageDeleteAllowed)
+        return Response.json([{ name: state.source.object_key }]);
       return Response.json([]);
+    }
     throw new Error("Unexpected mock route");
   };
   return { state, fetch };
@@ -168,6 +253,259 @@ test("CSV/API/Storage workflow checks no-op delete responses and finally invento
     assert.ok(!output.join("\n").includes(secret));
 });
 
+async function securityScenario(behavior, coverageOverrides = {}) {
+  const { state, fetch } = backend(behavior);
+  const output = [];
+  const result = await runAcceptance(env(), {
+    fetchImpl: fetch,
+    write: (line) => output.push(line),
+    coverageSteps: {
+      async prepareCoverage(ctx) {
+        ctx.scope = {
+          semester,
+          section: "synthetic-section",
+          version: "synthetic-version",
+          sectionLabel: ctx.prefix + "-Acceptance Section",
+        };
+      },
+      async runCoverage() {},
+      async cleanupCoverage() {
+        state.cleanup = true;
+      },
+      async retainedCoverage() {
+        return { total: 1, counts: { academic_sources: 1 } };
+      },
+      ...coverageOverrides,
+    },
+  });
+  return { state, output, result };
+}
+
+test("direct INSERT success stays a security failure and exact-path manual residual despite filtered reads", async () => {
+  const { result, state, output } = await securityScenario({
+    insertAllowed: true,
+  });
+  assert.equal(result.pass, false);
+  assert.equal(result.manualRequired, true);
+  assert.ok(
+    result.results.some(
+      (row) => row.name === "SECURITY: write was allowed" && !row.pass,
+    ),
+  );
+  assert.ok(output.includes("MANUAL CLEANUP REQUIRED"));
+  assert.ok(output.some((line) => line.includes(state.roguePath)));
+  assert.ok(output.includes("retained by design: 1 (academic_sources=1)"));
+  const rogueDelete = state.calls.filter(
+    (call) =>
+      call.method === "DELETE" &&
+      typeof call.body === "string" &&
+      call.body.includes(state.roguePath),
+  );
+  assert.equal(
+    rogueDelete.length,
+    0,
+    "Client DELETE cannot prove rogue-object cleanup",
+  );
+  assert.equal(
+    state.source.status,
+    "deleted",
+    "Supported owner source cleanup still runs",
+  );
+});
+
+test("direct INSERT success remains hard-failed when supported cleanup also fails", async () => {
+  const { result, state, output } = await securityScenario({
+    insertAllowed: true,
+    cleanupFails: true,
+  });
+  assert.equal(result.pass, false);
+  assert.equal(result.manualRequired, true);
+  assert.ok(
+    result.results.some(
+      (row) => row.name === "SECURITY: write was allowed" && !row.pass,
+    ),
+  );
+  assert.ok(output.some((line) => line.includes(state.roguePath)));
+  assert.ok(output.some((line) => line.includes(state.source.object_key)));
+  assert.equal(
+    state.calls.filter((call) => call.path === "/auth/v1/logout").length,
+    2,
+  );
+});
+
+test("lost direct-upload response leaves an exact-path manual item instead of trusting hidden reads", async () => {
+  const { result, state, output } = await securityScenario({
+    insertAllowed: true,
+    insertLostResponse: true,
+  });
+  assert.equal(result.pass, false);
+  assert.equal(result.manualRequired, true);
+  assert.ok(output.includes("MANUAL CLEANUP REQUIRED"));
+  assert.ok(output.some((line) => line.includes(state.roguePath)));
+  assert.ok(!output.join("\n").includes("synthetic-token-b"));
+});
+
+for (const [label, behavior] of [
+  ["UPDATE", { updateAllowed: true }],
+  ["direct DELETE", { storageDeleteAllowed: true }],
+  ["API DELETE", { apiDeleteAllowed: true }],
+]) {
+  test(`unexpected ${label} success survives successful source cleanup`, async () => {
+    const { result, state, output } = await securityScenario(behavior);
+    assert.equal(result.pass, false);
+    assert.ok(
+      result.results.some(
+        (row) => row.name === "SECURITY: write was allowed" && !row.pass,
+      ),
+    );
+    assert.equal(state.source.status, "deleted");
+    assert.equal(
+      result.manualRequired,
+      false,
+      "Positive source cleanup resolves only its source-bound residues",
+    );
+    assert.ok(
+      Buffer.from(state.putBytes).equals(state.bytes),
+      "UPDATE probe uses unchanged synthetic bytes",
+    );
+    assert.ok(
+      output.some((line) => line.includes("SECURITY: write was allowed")),
+    );
+  });
+  test(`unexpected ${label} success remains failed when cleanup fails`, async () => {
+    const { result, state, output } = await securityScenario({
+      ...behavior,
+      cleanupFails: true,
+    });
+    assert.equal(result.pass, false);
+    assert.equal(result.manualRequired, true);
+    assert.ok(
+      result.results.some(
+        (row) => row.name === "SECURITY: write was allowed" && !row.pass,
+      ),
+    );
+    assert.ok(output.includes("MANUAL CLEANUP REQUIRED"));
+    assert.ok(output.some((line) => line.includes(state.source.object_key)));
+    assert.equal(
+      state.calls.filter((call) => call.path === "/auth/v1/logout").length,
+      2,
+    );
+  });
+}
+
+test("lost source metadata never resolves a possible orphaned private object", async () => {
+  const { result, state, output } = await securityScenario({
+    apiDeleteAllowed: true,
+    apiDeleteLosesMetadata: true,
+  });
+  assert.equal(result.pass, false);
+  assert.equal(result.manualRequired, true);
+  assert.ok(
+    result.results.some(
+      (row) => row.name === "SECURITY: write was allowed" && !row.pass,
+    ),
+  );
+  assert.ok(output.includes("MANUAL CLEANUP REQUIRED"));
+  assert.ok(output.some((line) => line.includes(state.source.object_key)));
+  assert.equal(
+    state.putBytes,
+    null,
+    "An absent source must never receive a direct PUT",
+  );
+});
+
+test("retired source prevents later PUT or DELETE probes from recreating its object", async () => {
+  const { result, state } = await securityScenario({
+    apiDeleteAllowed: true,
+    apiDeleteRetiresSource: true,
+  });
+  assert.equal(result.pass, false);
+  assert.ok(
+    result.results.some(
+      (row) => row.name === "SECURITY: write was allowed" && !row.pass,
+    ),
+  );
+  assert.equal(state.putBytes, null);
+  assert.equal(
+    state.calls.filter(
+      (call) =>
+        call.path.startsWith("/storage/v1/object/academic-sources") &&
+        ["PUT", "DELETE"].includes(call.method),
+    ).length,
+    0,
+  );
+});
+
+test("a tombstone does not resolve cleanup when the deleted original still downloads", async () => {
+  const { result, state, output } = await securityScenario({
+    deletedObjectStillDownloads: true,
+  });
+  assert.equal(result.pass, false);
+  assert.equal(result.manualRequired, true);
+  assert.equal(state.source.status, "deleted");
+  assert.ok(output.includes("MANUAL CLEANUP REQUIRED"));
+  assert.ok(output.some((line) => line.includes(state.source.object_key)));
+});
+
+for (const behavior of ["deletedObjectReadFails", "deletedObjectReappears"])
+  test(`source cleanup ${behavior} preserves or revives exact-path manual reconciliation`, async () => {
+    const { result, state, output } = await securityScenario({
+      [behavior]: true,
+    });
+    assert.equal(result.pass, false);
+    assert.equal(result.manualRequired, true);
+    assert.equal(state.source.status, "deleted");
+    assert.ok(output.includes("MANUAL CLEANUP REQUIRED"));
+    assert.ok(output.some((line) => line.includes(state.source.object_key)));
+    assert.equal(
+      state.calls.filter((call) => call.path === "/auth/v1/logout").length,
+      2,
+    );
+  });
+
+test("metadata mutation is hard-failed before a later original read throws", async () => {
+  const { result, output } = await securityScenario({
+    deniedDeleteMutatesMetadata: true,
+  });
+  assert.equal(result.pass, false);
+  assert.ok(
+    result.results.some(
+      (row) => row.name === "SECURITY: write was allowed" && !row.pass,
+    ),
+  );
+  assert.ok(
+    output.some((line) => line.includes("SECURITY: write was allowed")),
+  );
+});
+
+test("an unreadable owner body is uncertain evidence, not fabricated proof of mutation", async () => {
+  const { result } = await securityScenario({
+    ownerFileBodyFailsAfterPut: true,
+  });
+  assert.equal(result.pass, false);
+  assert.equal(
+    result.results.some((row) => row.name === "SECURITY: write was allowed"),
+    false,
+  );
+});
+
+for (const failure of ["insertBadJson", "insertBodyFails"])
+  test(`a confirmed direct INSERT 200 with ${failure} remains a hard security failure`, async () => {
+    const { result, state, output } = await securityScenario({
+      insertAllowed: true,
+      [failure]: true,
+    });
+    assert.equal(result.pass, false);
+    assert.equal(result.manualRequired, true);
+    assert.ok(
+      result.results.some(
+        (row) => row.name === "SECURITY: write was allowed" && !row.pass,
+      ),
+    );
+    assert.ok(output.some((line) => line.includes(state.roguePath)));
+    assert.ok(!output.join("\n").includes("synthetic-token-b"));
+  });
+
 test("partial setup failure still cleans a reserved source and both sessions", async () => {
   const { state, fetch } = backend();
   const output = [];
@@ -209,6 +547,40 @@ test("partial setup failure still cleans a reserved source and both sessions", a
     2,
   );
   assert.ok(!output.join("\n").includes("synthetic-password-a"));
+});
+
+test("legacy registered source cleanup failures acquire an exact manual identity", async () => {
+  const { state, fetch } = backend({ deletedObjectStillDownloads: true });
+  const output = [];
+  const result = await runAcceptance(env(), {
+    fetchImpl: fetch,
+    write: (line) => output.push(line),
+    coverageSteps: {
+      async prepareCoverage(ctx) {
+        ctx.scope = { semester };
+        state.source = {
+          id: sourceId,
+          user_id: ownerA,
+          semester_id: semester,
+          original_filename: ctx.prefix + "-synthetic.csv",
+          object_key: `${ownerA}/${sourceId}/original.csv`,
+          status: "ready",
+          revision: 2,
+        };
+        state.bytes = Buffer.from("synthetic acceptance data");
+        ctx.sources.set(sourceId, null);
+        throw new SafeError("Stop partial synthetic setup");
+      },
+      async cleanupCoverage() {},
+      async retainedCoverage() {
+        return { total: 1, counts: { academic_sources: 1 } };
+      },
+    },
+  });
+  assert.equal(result.pass, false);
+  assert.equal(result.manualRequired, true);
+  assert.ok(output.includes("MANUAL CLEANUP REQUIRED"));
+  assert.ok(output.some((line) => line.includes(state.source.object_key)));
 });
 
 test("source cleanup waits for an interrupted upload lease and retries retirement", async () => {

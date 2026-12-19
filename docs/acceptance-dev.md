@@ -68,7 +68,7 @@ failure. A successful mocked test run is not a hosted acceptance result.
 - Storage: A uploads the checked-in CSV through the real import API and reaches
   Ready; A reads byte-identical contents. B cannot read/delete that source through
   the API, download/list its object directly, or upload directly even into B's
-  namespace. B's direct delete must leave A's bytes intact; a successful empty
+  namespace, or overwrite A's object directly. B's direct delete must leave A's bytes intact; a successful empty
   deletion response alone is not proof of removal. A retires the source through
   the API and loses API/direct download access.
 - Database: an explicit inventory covers all 31 migration-created application
@@ -114,6 +114,30 @@ never the accounts' pre-existing profiles/settings. If inventory cannot be read,
 the script prints `unknown` and fails rather than inventing a count. Preserve the
 run prefix and sanitized failure lines for owner review. Do not blindly repeat a
 failed run to conceal incomplete cleanup.
+
+### If a denial test fails
+
+An unexpectedly allowed write immediately records **`FAIL | SECURITY: write was allowed`**.
+That failure survives cleanup success or error, and the script exits nonzero.
+Separate probes and cleanup continue for the remaining resources. Denied reads,
+constraint errors and genuine empty, unchanged RLS-filtered updates are not
+mistaken for successful writes.
+
+Cleanup uses only the existing permitted user/API paths. An unexpected raw
+Storage upload has no registered source that the API can retire: the script
+does **not** retry the bucket's forbidden client delete. Hidden downloads or
+empty delete responses cannot prove that this orphan is gone. Unexpected
+database probe rows are tracked separately from planned retention, including
+both fields of composite primary keys.
+
+If removal cannot be confirmed, **MANUAL CLEANUP REQUIRED** lists the run prefix
+and exact bucket/object path or table/row identity. Follow its dashboard steps:
+Storage > `academic-sources` > locate the exact object > delete it and verify
+absence; or Table Editor > named table > filter by **every** listed key > verify
+synthetic run provenance > delete only the newly created probe row if permitted.
+Never delete a pre-existing profile/account, edit `storage.objects` directly, or
+run SQL to remove files. If references or immutable history prevent deletion,
+stop and record that blocker. Do not broaden deletion or rerun to hide the failure.
 
 ### Known coverage limits
 

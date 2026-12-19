@@ -43,13 +43,32 @@ export function createRequest(config, users, fetchImpl) {
         signal: globalThis.AbortSignal.timeout(30_000),
         redirect: "error",
       });
-      const bytes = new Uint8Array(await response.arrayBuffer());
+      let bytes;
+      try {
+        bytes = new Uint8Array(await response.arrayBuffer());
+      } catch {
+        // Keep a confirmed HTTP receipt even if its body cannot be consumed.
+        // A denial write returning 2xx must remain a hard security failure.
+        return {
+          status: response.status,
+          ok: response.ok,
+          data: null,
+          bytes: new Uint8Array(),
+          bodyError: true,
+        };
+      }
       let data = null;
       if ((response.headers.get("Content-Type") ?? "").includes("json")) {
         try {
           data = JSON.parse(Buffer.from(bytes).toString("utf8"));
         } catch {
-          throw new SafeError("A response contained invalid JSON.");
+          return {
+            status: response.status,
+            ok: response.ok,
+            data: null,
+            bytes,
+            bodyError: true,
+          };
         }
       }
       return { status: response.status, ok: response.ok, data, bytes };

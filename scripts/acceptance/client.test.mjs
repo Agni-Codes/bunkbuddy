@@ -62,7 +62,28 @@ test("raw transport errors and malformed JSON cannot leak secret-bearing details
         headers: { "Content-Type": "application/json" },
       }),
   );
-  await assert.rejects(invalid("api", "/private"), {
-    message: "A response contained invalid JSON.",
+  const receipt = await invalid("api", "/private");
+  assert.equal(receipt.status, 200);
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.bodyError, true);
+  assert.equal(receipt.data, null);
+});
+
+test("confirmed write status survives response-stream failure", async () => {
+  const request = createRequest(config, users, async () => ({
+    status: 201,
+    ok: true,
+    async arrayBuffer() {
+      throw new Error("synthetic-token");
+    },
+  }));
+  const receipt = await request("api", "/synthetic-write", {
+    method: "POST",
+    body: {},
   });
+  assert.equal(receipt.status, 201);
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.bodyError, true);
+  assert.equal(receipt.bytes.length, 0);
+  assert.equal(receipt.data, null);
 });

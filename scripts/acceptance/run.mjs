@@ -6,11 +6,13 @@ import { setTimeout } from "node:timers/promises";
 import { pathToFileURL, URL, URLSearchParams } from "node:url";
 import { createRequest } from "./client.mjs";
 import { readConfig, redact, maskEmail, SafeError } from "./safety.mjs";
+import { createWriteAudit } from "./security.mjs";
 import {
   prepareCoverage,
   runCoverage,
   cleanupCoverage,
   retainedCoverage,
+  inspectCoverage,
 } from "./coverage.mjs";
 
 const fixture = new URL("./fixtures/acceptance-timetable.csv", import.meta.url);
@@ -36,6 +38,7 @@ export async function runAcceptance(
     runCoverage,
     cleanupCoverage,
     retainedCoverage,
+    inspectCoverage,
     ...coverageSteps,
   };
   const csv = await readFile(fixture, "utf8");
@@ -60,7 +63,6 @@ export async function runAcceptance(
     prefix: "acceptance-" + randomUUID(),
     created: new Map(),
     sources: new Map(),
-    rogueObjects: new Set(),
     scope: null,
     assert(condition, reason) {
       if (!condition) throw new SafeError(reason);
@@ -95,6 +97,13 @@ export async function runAcceptance(
       }
     },
   };
+  ctx.security = createWriteAudit({
+    prefix: ctx.prefix,
+    write: emit,
+    recordFailure(name) {
+      results.push({ name, pass: false });
+    },
+  });
   ctx.request = createRequest(config, users, fetchImpl);
   ctx.api = (path, options) => ctx.request("api", path, options);
   ctx.rest = (table, options = {}) => {
@@ -119,85 +128,159 @@ export async function runAcceptance(
     return result.data[0];
   }
   ctx.cleanupSource = async (id) => {
-    // Only exact IDs reserved in this run are eligible, including a lost upload response.
-    ctx.assert(ctx.sources.has(id), "Refused cleanup of an untracked source.");
-    const lookup = await ctx.rest("academic_sources", {
-      query: { id: "eq." + id, select: "*" },
-    });
-    ctx.assert(
-      lookup.ok && Array.isArray(lookup.data),
-      "Source cleanup lookup failed.",
-    );
-    if (!lookup.data.length) return;
-    let source = lookup.data[0];
-    ctx.assert(
-      source.user_id === users.A.id &&
-        source.semester_id === ctx.scope.semester,
-      "Source cleanup ownership or run scope did not match.",
-    );
-    ctx.assert(
-      typeof source.object_key === "string" &&
-        source.object_key.startsWith(users.A.id + "/" + id + "/original."),
-      "Source cleanup object does not belong to its reserved identity.",
-    );
-    ctx.assert(
-      source.original_filename === null ||
-        source.original_filename.startsWith(ctx.prefix + "-"),
-      "Source cleanup filename lacks this run prefix.",
-    );
-    const cleanupDeadline = Date.now() + 150_000;
-    while (source.status !== "deleted") {
-      const plan = await ctx.api("/v1/sources/" + id + "/deletion-plan");
+    try {
+      // Only exact IDs reserved in this run are eligible, including a lost upload response.
       ctx.assert(
-        plan.ok && Array.isArray(plan.data?.events),
-        "Source deletion plan unavailable.",
+        ctx.sources.has(id),
+        "Refused cleanup of an untracked source.",
       );
-      ctx.assert(
-        plan.data.events.every((event) =>
-          ctx.created.get("academic_events")?.has(event.id),
-        ),
-        "Source now supports events outside this run; refused to delete accepted data.",
-      );
-      const deletion = await ctx.api("/v1/sources/" + id, {
-        method: "DELETE",
-        body: {
-          revision: plan.data.source_revision,
-          keep_imported_classes: true,
-          event_action: "delete",
-          event_revisions: plan.data.events.map((event) => ({
-            id: event.id,
-            revision: event.revision,
-          })),
-          delete_shared_confirmed: false,
-        },
+      const lookup = await ctx.rest("academic_sources", {
+        query: { id: "eq." + id, select: "*" },
       });
-      ctx.assert(deletion.ok, "API did not complete source removal.");
-      source = await sourceRow(id);
-      if (source.status === "deleted") break;
-      // A lost upload response can leave the existing two-minute upload lease.
-      // Retirement may legitimately return 202 until that lease expires. Wait
-      // in bounded intervals, then repeat the idempotent revision-aware delete.
-      const leaseUntil = Date.parse(source.upload_lease_until ?? "");
       ctx.assert(
-        Date.now() < cleanupDeadline &&
-          (!Number.isFinite(leaseUntil) || leaseUntil < cleanupDeadline),
-        "Source cleanup lease exceeds its bounded wait; owner review is required.",
+        lookup.ok && Array.isArray(lookup.data),
+        "Source cleanup lookup failed.",
       );
-      while (Number.isFinite(leaseUntil) && Date.now() < leaseUntil) {
-        await setTimeout(Math.min(2000, leaseUntil - Date.now()));
+      if (!lookup.data.length) {
+        for (const attempt of ctx.security.attempts.filter(
+          (record) => record.resource.sourceId === id,
+        ))
+          ctx.security.manual(
+            attempt,
+            "Source metadata is missing; an orphaned private object cannot be excluded.",
+          );
+        throw new SafeError(
+          "Tracked source metadata is missing; owner reconciliation is required.",
+        );
       }
-      if (!Number.isFinite(leaseUntil)) await pause();
+      let source = lookup.data[0];
+      ctx.assert(
+        source.user_id === users.A.id &&
+          source.semester_id === ctx.scope.semester,
+        "Source cleanup ownership or run scope did not match.",
+      );
+      ctx.assert(
+        typeof source.object_key === "string" &&
+          source.object_key.startsWith(users.A.id + "/" + id + "/original."),
+        "Source cleanup object does not belong to its reserved identity.",
+      );
+      ctx.assert(
+        source.original_filename === null ||
+          source.original_filename.startsWith(ctx.prefix + "-"),
+        "Source cleanup filename lacks this run prefix.",
+      );
+      // Preserve a cleanup identity even for a partial legacy fixture setup that
+      // registered the source before write auditing was attached.
+      if (
+        !ctx.security.attempts.some(
+          (attempt) => attempt.resource.sourceId === id,
+        )
+      )
+        ctx.security.reserve({
+          kind: "source",
+          bucket: "academic-sources",
+          path: source.object_key,
+          sourceId: id,
+          operation: "INSERT",
+          expected: true,
+        });
+      const cleanupDeadline = Date.now() + 150_000;
+      while (source.status !== "deleted") {
+        const plan = await ctx.api("/v1/sources/" + id + "/deletion-plan");
+        ctx.assert(
+          plan.ok && Array.isArray(plan.data?.events),
+          "Source deletion plan unavailable.",
+        );
+        ctx.assert(
+          plan.data.events.every((event) =>
+            ctx.created.get("academic_events")?.has(event.id),
+          ),
+          "Source now supports events outside this run; refused to delete accepted data.",
+        );
+        const deletion = await ctx.api("/v1/sources/" + id, {
+          method: "DELETE",
+          body: {
+            revision: plan.data.source_revision,
+            keep_imported_classes: true,
+            event_action: "delete",
+            event_revisions: plan.data.events.map((event) => ({
+              id: event.id,
+              revision: event.revision,
+            })),
+            delete_shared_confirmed: false,
+          },
+        });
+        ctx.assert(deletion.ok, "API did not complete source removal.");
+        source = await sourceRow(id);
+        if (source.status === "deleted") break;
+        // A lost upload response can leave the existing two-minute upload lease.
+        // Retirement may legitimately return 202 until that lease expires. Wait
+        // in bounded intervals, then repeat the idempotent revision-aware delete.
+        const leaseUntil = Date.parse(source.upload_lease_until ?? "");
+        ctx.assert(
+          Date.now() < cleanupDeadline &&
+            (!Number.isFinite(leaseUntil) || leaseUntil < cleanupDeadline),
+          "Source cleanup lease exceeds its bounded wait; owner review is required.",
+        );
+        while (Number.isFinite(leaseUntil) && Date.now() < leaseUntil) {
+          await setTimeout(Math.min(2000, leaseUntil - Date.now()));
+        }
+        if (!Number.isFinite(leaseUntil)) await pause();
+      }
+      ctx.assert(
+        source.status === "deleted",
+        "Source cleanup remains pending; retry by its run prefix.",
+      );
+      const path = source.object_key
+        .split("/")
+        .map(encodeURIComponent)
+        .join("/");
+      const object = await ctx.request(
+        "supabase",
+        "/storage/v1/object/authenticated/academic-sources/" + path,
+      );
+      ctx.assert(
+        denied(object),
+        "Deleted source remains directly downloadable.",
+      );
+      // Only the supported API tombstone plus the completed access check can
+      // resolve this source's cleanup ledger. Any failed check leaves it manual.
+      ctx.security.sourceCleaned(id);
+    } catch (error) {
+      let attempts = ctx.security.attempts.filter(
+        (attempt) => attempt.resource.sourceId === id,
+      );
+      if (!attempts.length && ctx.sources.has(id)) {
+        const known = ctx.sources.get(id);
+        const resource =
+          typeof known?.object_key === "string" &&
+          known.object_key.startsWith(users.A.id + "/" + id + "/original.")
+            ? {
+                kind: "source",
+                bucket: "academic-sources",
+                path: known.object_key,
+              }
+            : {
+                kind: "row",
+                table: "academic_sources",
+                identity: { id },
+              };
+        attempts = [
+          ctx.security.reserve({
+            ...resource,
+            sourceId: id,
+            operation: "INSERT",
+            expected: true,
+          }),
+        ];
+      }
+      for (const attempt of attempts)
+        ctx.security.manual(
+          attempt,
+          "Source cleanup or its final verification failed; reconcile this exact source and object.",
+        );
+      throw error;
     }
-    ctx.assert(
-      source.status === "deleted",
-      "Source cleanup remains pending; retry by its run prefix.",
-    );
-    const path = source.object_key.split("/").map(encodeURIComponent).join("/");
-    const object = await ctx.request(
-      "supabase",
-      "/storage/v1/object/authenticated/academic-sources/" + path,
-    );
-    ctx.assert(denied(object), "Deleted source remains directly downloadable.");
   };
 
   async function storageChecks() {
@@ -218,6 +301,14 @@ export async function runAcceptance(
         const id = randomUUID();
         ctx.sources.set(id, null);
         ctx.track("academic_sources", id);
+        ctx.security.reserve({
+          kind: "source",
+          bucket: "academic-sources",
+          path: users.A.id + "/" + id + "/original.csv",
+          sourceId: id,
+          operation: "INSERT",
+          expected: true,
+        });
         const form = new globalThis.FormData();
         form.append(
           "file",
@@ -252,6 +343,59 @@ export async function runAcceptance(
         "Ready CSV source is unavailable; prerequisite failed.",
       );
     const download = () => ctx.api("/v1/sources/" + source.id + "/file");
+    const requireLiveSource = async () => {
+      requireSource();
+      const current = await sourceRow(source.id);
+      ctx.assert(
+        current.status === "ready",
+        "Owner source is no longer ready; refused to probe a retired object.",
+      );
+      const original = await download();
+      ctx.assert(
+        original.ok &&
+          !original.bodyError &&
+          Buffer.from(original.bytes).equals(bytes),
+        "Owner original is absent or changed; refused to probe its object path.",
+      );
+      source = current;
+      ctx.csvSource = current;
+    };
+    const reserve = (operation, kind = "storage") =>
+      ctx.security.reserve({
+        kind,
+        bucket: "academic-sources",
+        path: source.object_key,
+        sourceId: source.id,
+        operation,
+      });
+    const unchanged = async (attempt, before) => {
+      const owner = await ctx.rest("academic_sources", {
+        query: { id: "eq." + source.id, select: "*" },
+      });
+      const rowsKnown =
+        owner.ok && !owner.bodyError && Array.isArray(owner.data);
+      const metadataSame =
+        rowsKnown &&
+        owner.data.length === 1 &&
+        JSON.stringify(owner.data[0]) === before;
+      // Record a proven metadata mutation before a later transport/body error
+      // can interrupt the independent original-file check.
+      if (rowsKnown && !metadataSame) ctx.security.allowed(attempt);
+      const original = await download();
+      const bytesKnown = original.ok && !original.bodyError;
+      const bytesSame = bytesKnown && Buffer.from(original.bytes).equals(bytes);
+      if ((bytesKnown && !bytesSame) || [404, 409].includes(original.status))
+        ctx.security.allowed(attempt);
+      if (!metadataSame || !bytesSame)
+        ctx.security.manual(
+          attempt,
+          "The owner source or original changed; reconcile this exact synthetic source and object.",
+        );
+      ctx.assert(
+        metadataSame && bytesSame,
+        "Owner source or original changed after a cross-user write attempt.",
+      );
+    };
     await ctx.check("Storage: A reads original CSV through API", async () => {
       requireSource();
       const result = await download();
@@ -272,7 +416,9 @@ export async function runAcceptance(
     await ctx.check(
       "Storage: B cannot delete A source through API",
       async () => {
-        requireSource();
+        await requireLiveSource();
+        const attempt = reserve("DELETE", "source");
+        const before = JSON.stringify(source);
         const result = await ctx.api("/v1/sources/" + source.id, {
           user: "B",
           method: "DELETE",
@@ -284,17 +430,16 @@ export async function runAcceptance(
             delete_shared_confirmed: false,
           },
         });
+        if (result.ok) ctx.security.allowed(attempt);
+        await unchanged(attempt, before);
         ctx.assert(denied(result), "Cross-user source delete was not denied.");
-        ctx.assert(
-          (await download()).ok,
-          "Owner lost its original after the cross-user delete attempt.",
-        );
+        ctx.security.denied(attempt);
       },
     );
     await ctx.check(
       "Storage: B JWT cannot download A object directly",
       async () => {
-        requireSource();
+        await requireLiveSource();
         const path = source.object_key
           .split("/")
           .map(encodeURIComponent)
@@ -312,7 +457,7 @@ export async function runAcceptance(
       },
     );
     await ctx.check("Storage: B JWT cannot list A object", async () => {
-      requireSource();
+      await requireLiveSource();
       const result = await ctx.request(
         "supabase",
         "/storage/v1/object/list/academic-sources",
@@ -338,11 +483,17 @@ export async function runAcceptance(
     await ctx.check(
       "Storage: B JWT cannot upload directly, even in B namespace",
       async () => {
-        requireSource();
+        ctx.assert(bytes?.length, "Synthetic fixture bytes are unavailable.");
         const path =
           users.B.id + "/" + randomUUID() + "/" + ctx.prefix + ".csv";
-        // Reserve the path before sending so even a lost response reaches finally cleanup.
-        ctx.rogueObjects.add(path);
+        // No API source metadata exists for this direct upload. If it succeeds
+        // or the response is lost, a filtered client read cannot prove absence.
+        const attempt = ctx.security.reserve({
+          kind: "storage",
+          bucket: "academic-sources",
+          path,
+          operation: "INSERT",
+        });
         const result = await ctx.request(
           "supabase",
           "/storage/v1/object/academic-sources/" + path,
@@ -353,17 +504,53 @@ export async function runAcceptance(
             body: bytes,
           },
         );
+        if (result.ok) ctx.security.allowed(attempt);
+        if (!denied(result))
+          ctx.security.manual(
+            attempt,
+            "Direct upload has no matching API source; an owner must inspect and remove this exact object if present.",
+          );
         ctx.assert(
           denied(result),
-          "Direct bucket upload was not denied; cleanup will attempt the reserved path.",
+          "Direct bucket upload was not denied; exact-path owner cleanup is required.",
         );
-        ctx.rogueObjects.delete(path);
+        ctx.security.denied(attempt);
+      },
+    );
+    await ctx.check(
+      "Storage: B JWT cannot update A object directly",
+      async () => {
+        await requireLiveSource();
+        const attempt = reserve("UPDATE");
+        const before = JSON.stringify(source);
+        const path = source.object_key
+          .split("/")
+          .map(encodeURIComponent)
+          .join("/");
+        // Reuse identical, already synthetic bytes: a broken UPDATE policy is
+        // still a hard security failure without intentionally corrupting data.
+        const result = await ctx.request(
+          "supabase",
+          "/storage/v1/object/academic-sources/" + path,
+          {
+            user: "B",
+            method: "PUT",
+            headers: { "Content-Type": "text/csv" },
+            body: bytes,
+          },
+        );
+        if (result.ok) ctx.security.allowed(attempt);
+        await unchanged(attempt, before);
+        ctx.assert(denied(result), "Direct bucket update was not denied.");
+        ctx.security.denied(attempt);
       },
     );
     await ctx.check(
       "Storage: B JWT cannot delete A object directly",
       async () => {
-        requireSource();
+        await requireLiveSource();
+        const attempt = reserve("DELETE");
+        const before = JSON.stringify(source);
         const result = await ctx.request(
           "supabase",
           "/storage/v1/object/academic-sources",
@@ -373,18 +560,15 @@ export async function runAcceptance(
             body: { prefixes: [source.object_key] },
           },
         );
+        const filteredNoop =
+          result.ok && Array.isArray(result.data) && result.data.length === 0;
+        if (result.ok && !filteredNoop) ctx.security.allowed(attempt);
+        await unchanged(attempt, before);
         ctx.assert(
-          denied(result) ||
-            (result.ok &&
-              Array.isArray(result.data) &&
-              result.data.length === 0),
+          denied(result) || filteredNoop,
           "Storage reported deletion of a foreign object.",
         );
-        const remains = await download();
-        ctx.assert(
-          remains.ok && Buffer.from(remains.bytes).equals(bytes),
-          "Owner object changed after the direct delete attempt.",
-        );
+        ctx.security.denied(attempt);
       },
     );
   }
@@ -446,6 +630,10 @@ export async function runAcceptance(
     await storageChecks();
     await steps.runCoverage(ctx);
     await ctx.check(
+      "Observe denial-write outcomes before source retirement",
+      () => steps.inspectCoverage(ctx),
+    );
+    await ctx.check(
       "Storage: A deletes original CSV and access is removed",
       async () => {
         ctx.assert(ctx.csvSource, "CSV upload prerequisite failed.");
@@ -465,34 +653,11 @@ export async function runAcceptance(
     });
   } finally {
     if (users.A) {
+      await ctx.check("Observe denial-write outcomes before cleanup", () =>
+        steps.inspectCoverage(ctx),
+      );
       for (const id of ctx.sources.keys())
         await ctx.check("Cleanup: created source", () => ctx.cleanupSource(id));
-      for (const path of ctx.rogueObjects)
-        await ctx.check(
-          "Cleanup: unexpected direct Storage object",
-          async () => {
-            const result = await ctx.request(
-              "supabase",
-              "/storage/v1/object/academic-sources",
-              { user: "B", method: "DELETE", body: { prefixes: [path] } },
-            );
-            ctx.assert(
-              result.ok &&
-                Array.isArray(result.data) &&
-                result.data.some((row) => row.name === path),
-              "Unexpected upload removal could not be confirmed; owner review is required.",
-            );
-            const check = await ctx.request(
-              "supabase",
-              "/storage/v1/object/authenticated/academic-sources/" + path,
-              { user: "B" },
-            );
-            ctx.assert(
-              denied(check),
-              "Unexpected upload still exists; owner cleanup is required.",
-            );
-          },
-        );
       await ctx.check("Cleanup: fixture database records", () =>
         steps.cleanupCoverage(ctx),
       );
@@ -516,6 +681,9 @@ export async function runAcceptance(
           "retained by design: unknown (inventory failed; inspect only this run prefix)",
         );
     } else emit("retained by design: 0 (no fixture data created)");
+    // Unresolved direct objects are never folded into approved audit/tombstone
+    // retention and never cleared merely because an RLS-filtered read failed.
+    ctx.security.report();
     for (const name of Object.keys(users))
       await ctx.check("Cleanup: acceptance session " + name, async () => {
         const result = await ctx.request(
@@ -530,16 +698,22 @@ export async function runAcceptance(
       });
   }
   const failed = results.filter((result) => !result.pass).length;
+  const manualRequired = ctx.security.attempts.some(
+    (attempt) => attempt.needsManual,
+  );
+  const pass = failed === 0 && !manualRequired;
   emit(
     "Summary | " +
-      (failed ? "FAIL" : "PASS") +
+      (pass ? "PASS" : "FAIL") +
       " | " +
       results.length +
       " checks, " +
       failed +
-      " failures; test accounts retained.",
+      " failures; " +
+      (manualRequired ? "manual reconciliation required; " : "") +
+      "test accounts retained.",
   );
-  return { pass: failed === 0, results, prefix: ctx.prefix };
+  return { pass, results, prefix: ctx.prefix, manualRequired };
 }
 
 if (
