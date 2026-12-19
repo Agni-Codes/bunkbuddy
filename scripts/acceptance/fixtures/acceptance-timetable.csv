@@ -1,0 +1,4 @@
+schema_version,subject,weekday,start_time,end_time,academic_section,attendance_units
+1,Synthetic theory,1,09:00,10:00,Acceptance Section,1
+1,Synthetic lab,2,10:00,12:00,Acceptance Section,2
+1,Synthetic seminar,3,13:00,14:00,Acceptance Section,1
