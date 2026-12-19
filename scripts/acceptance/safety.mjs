@@ -28,8 +28,8 @@ function rootUrl(value, message) {
   return url;
 }
 
-/** Pure validation. Never reads files, starts authentication, or emits configuration. */
-export function readConfig(env) {
+/** The explicit dev selection and production refusal also precede file loading. */
+export function assertDevelopment(env) {
   if (
     [env.NODE_ENV, env.ACCEPTANCE_ENV].some((value) =>
       /^(prod|production)$/i.test(value?.trim() ?? ""),
@@ -39,6 +39,14 @@ export function readConfig(env) {
     throw new SafeError(
       "Acceptance requires an explicitly selected dev environment.",
     );
+}
+
+/** Pure validation. Never reads files, starts authentication, or emits configuration. */
+export function readConfig(
+  env,
+  { existingAccounts = false, authOnly = false } = {},
+) {
+  assertDevelopment(env);
   const allowedProjectRef = required(env, "ACCEPTANCE_ALLOWED_PROJECT_REF");
   if (!/^[a-z0-9]{20}$/.test(allowedProjectRef))
     throw new SafeError("Invalid allowed project reference.");
@@ -55,7 +63,9 @@ export function readConfig(env) {
       "Supabase URL does not match the allowed project reference.",
     );
   const api = rootUrl(
-    required(env, "ACCEPTANCE_API_URL"),
+    authOnly && env.ACCEPTANCE_API_URL === undefined
+      ? "http://127.0.0.1:3001"
+      : required(env, "ACCEPTANCE_API_URL"),
     "Invalid local API URL.",
   );
   if (
@@ -74,25 +84,33 @@ export function readConfig(env) {
     if (role !== "anon")
       throw new SafeError("Use only an anon or publishable API key.");
   }
-  const emailA = required(env, "TEST_USER_A_EMAIL");
-  const emailB = required(env, "TEST_USER_B_EMAIL");
-  if (
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailA) ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailB) ||
-    emailA.toLowerCase() === emailB.toLowerCase()
-  )
-    throw new SafeError(
-      "Two distinct test-account email addresses are required.",
-    );
+  let existing = {};
+  if (existingAccounts) {
+    const emailA = required(env, "TEST_USER_A_EMAIL");
+    const emailB = required(env, "TEST_USER_B_EMAIL");
+    if (
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailA) ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailB) ||
+      emailA.toLowerCase() === emailB.toLowerCase()
+    )
+      throw new SafeError(
+        "Two distinct test-account email addresses are required.",
+      );
+    existing = {
+      emailA,
+      emailB,
+      passwordA: required(env, "TEST_USER_A_PASSWORD"),
+      passwordB: required(env, "TEST_USER_B_PASSWORD"),
+    };
+  }
   return Object.freeze({
     supabaseUrl: supabase.origin,
     apiUrl: api.origin,
     allowedProjectRef,
     anonKey,
-    emailA,
-    emailB,
-    passwordA: required(env, "TEST_USER_A_PASSWORD"),
-    passwordB: required(env, "TEST_USER_B_PASSWORD"),
+    authMode: existingAccounts ? "existing" : "provision",
+    authOnly,
+    ...existing,
   });
 }
 

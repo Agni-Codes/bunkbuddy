@@ -5,7 +5,9 @@ import process from "node:process";
 import { setTimeout } from "node:timers/promises";
 import { pathToFileURL, URL, URLSearchParams } from "node:url";
 import { createRequest } from "./client.mjs";
-import { readConfig, redact, maskEmail, SafeError } from "./safety.mjs";
+import { redact, SafeError } from "./safety.mjs";
+import { loadConfig, parseArgs } from "./config.mjs";
+import { authenticateAccounts } from "./auth.mjs";
 import { createWriteAudit } from "./security.mjs";
 import {
   prepareCoverage,
@@ -16,7 +18,6 @@ import {
 } from "./coverage.mjs";
 
 const fixture = new URL("./fixtures/acceptance-timetable.csv", import.meta.url);
-const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const denied = (response) =>
   [401, 403, 404].includes(response.status) ||
   (response.status === 400 &&
@@ -29,10 +30,18 @@ export async function runAcceptance(
     fetchImpl = globalThis.fetch,
     write = (line) => process.stdout.write(line + "\n"),
     coverageSteps = {},
+    authOnly = false,
+    existingAccounts = false,
+    webEnvPath,
+    readText,
   } = {},
 ) {
   // Configuration and fixture validation happen before the first network request.
-  const config = readConfig(env);
+  const config = await loadConfig(
+    env,
+    { authOnly, existingAccounts, webEnvPath },
+    { readText },
+  );
   const steps = {
     prepareCoverage,
     runCoverage,
@@ -41,11 +50,14 @@ export async function runAcceptance(
     inspectCoverage,
     ...coverageSteps,
   };
-  const csv = await readFile(fixture, "utf8");
-  if (!csv.length || Buffer.byteLength(csv) >= 100_000)
-    throw new SafeError(
-      "Acceptance CSV fixture is empty or exceeds its limit.",
-    );
+  let csv = "";
+  if (!config.authOnly) {
+    csv = await readFile(fixture, "utf8");
+    if (!csv.length || Buffer.byteLength(csv) >= 100_000)
+      throw new SafeError(
+        "Acceptance CSV fixture is empty or exceeds its limit.",
+      );
+  }
   const sensitive = [
     config.anonKey,
     config.passwordA,
@@ -60,6 +72,17 @@ export async function runAcceptance(
     config,
     users,
     write: emit,
+    addSensitive(...values) {
+      sensitive.push(
+        ...values.filter((value) => typeof value === "string" && value.length),
+      );
+    },
+    recordAuthResult(label) {
+      results.push({ name: "Auth account " + label, pass: true });
+    },
+    authSessions: [],
+    provisionedAccounts: [],
+    provisioningUncertain: false,
     prefix: "acceptance-" + randomUUID(),
     created: new Map(),
     sources: new Map(),
@@ -576,83 +599,64 @@ export async function runAcceptance(
   emit(
     "Run | " +
       ctx.prefix +
-      " | accounts " +
-      maskEmail(config.emailA) +
-      " / " +
-      maskEmail(config.emailB),
+      " | " +
+      config.authMode +
+      (config.authOnly ? " | auth-only" : ""),
   );
   try {
-    for (const [name, email, password] of [
-      ["A", config.emailA, config.passwordA],
-      ["B", config.emailB, config.passwordB],
-    ]) {
-      const result = await ctx.request(
-        "supabase",
-        "/auth/v1/token?grant_type=password",
-        { user: null, method: "POST", body: { email, password } },
-      );
-      ctx.assert(
-        result.ok &&
-          typeof result.data?.access_token === "string" &&
-          uuidPattern.test(result.data?.user?.id ?? ""),
-        "Acceptance account authentication failed; credentials were not printed.",
-      );
-      users[name] = {
-        id: result.data.user.id,
-        token: result.data.access_token,
-      };
-      sensitive.push(result.data.access_token, result.data.refresh_token);
-    }
+    await authenticateAccounts(ctx);
     ctx.assert(
       users.A.id !== users.B.id,
       "Acceptance accounts must be different users.",
     );
     ctx.uidA = users.A.id;
     ctx.uidB = users.B.id;
-    for (const [name, options] of [
-      ["no token", { user: null }],
-      [
-        "malformed token",
-        { user: null, rawToken: "acceptance-malformed-token" },
-      ],
-    ])
-      await ctx.check("Auth: API rejects " + name, async () => {
-        const result = await ctx.api(
-          "/v1/semesters/" + randomUUID() + "/sources",
-          options,
-        );
-        ctx.assert(
-          result.status === 401,
-          "Unauthenticated API request did not return 401.",
-        );
-      });
-    await steps.prepareCoverage(ctx);
-    await storageChecks();
-    await steps.runCoverage(ctx);
-    await ctx.check(
-      "Observe denial-write outcomes before source retirement",
-      () => steps.inspectCoverage(ctx),
-    );
-    await ctx.check(
-      "Storage: A deletes original CSV and access is removed",
-      async () => {
-        ctx.assert(ctx.csvSource, "CSV upload prerequisite failed.");
-        await ctx.cleanupSource(ctx.csvSource.id);
-        const result = await ctx.api(
-          "/v1/sources/" + ctx.csvSource.id + "/file",
-        );
-        ctx.assert(
-          [404, 409].includes(result.status),
-          "Retired CSV remains readable through the API.",
-        );
-      },
-    );
+    if (!config.authOnly) {
+      for (const [name, options] of [
+        ["no token", { user: null }],
+        [
+          "malformed token",
+          { user: null, rawToken: "acceptance-malformed-token" },
+        ],
+      ])
+        await ctx.check("Auth: API rejects " + name, async () => {
+          const result = await ctx.api(
+            "/v1/semesters/" + randomUUID() + "/sources",
+            options,
+          );
+          ctx.assert(
+            result.status === 401,
+            "Unauthenticated API request did not return 401.",
+          );
+        });
+      await steps.prepareCoverage(ctx);
+      await storageChecks();
+      await steps.runCoverage(ctx);
+      await ctx.check(
+        "Observe denial-write outcomes before source retirement",
+        () => steps.inspectCoverage(ctx),
+      );
+      await ctx.check(
+        "Storage: A deletes original CSV and access is removed",
+        async () => {
+          ctx.assert(ctx.csvSource, "CSV upload prerequisite failed.");
+          await ctx.cleanupSource(ctx.csvSource.id);
+          const result = await ctx.api(
+            "/v1/sources/" + ctx.csvSource.id + "/file",
+          );
+          ctx.assert(
+            [404, 409].includes(result.status),
+            "Retired CSV remains readable through the API.",
+          );
+        },
+      );
+    }
   } catch (error) {
     await ctx.check("Acceptance setup or fixture preparation", () => {
       throw error;
     });
   } finally {
-    if (users.A) {
+    if (users.A && ctx.scope && !config.authOnly) {
       await ctx.check("Observe denial-write outcomes before cleanup", () =>
         steps.inspectCoverage(ctx),
       );
@@ -684,18 +688,31 @@ export async function runAcceptance(
     // Unresolved direct objects are never folded into approved audit/tombstone
     // retention and never cleared merely because an RLS-filtered read failed.
     ctx.security.report();
-    for (const name of Object.keys(users))
-      await ctx.check("Cleanup: acceptance session " + name, async () => {
-        const result = await ctx.request(
-          "supabase",
-          "/auth/v1/logout?scope=local",
-          { user: name, method: "POST" },
-        );
-        ctx.assert(
-          result.ok,
-          "Acceptance session logout failed; test account was retained.",
-        );
-      });
+    for (const session of ctx.authSessions)
+      await ctx.check(
+        "Cleanup: acceptance session " + session.label,
+        async () => {
+          const result = await ctx.request(
+            "supabase",
+            "/auth/v1/logout?scope=local",
+            { user: null, rawToken: session.token, method: "POST" },
+          );
+          ctx.assert(
+            result.ok,
+            "Acceptance session logout failed; test account was retained.",
+          );
+        },
+      );
+    if (config.authMode === "provision")
+      emit(
+        "throwaway accounts retained by design: " +
+          ctx.provisionedAccounts.length +
+          ", run prefix " +
+          ctx.prefix +
+          (ctx.provisioningUncertain
+            ? "; additional account creation is unknown; inspect Auth users by run prefix."
+            : ""),
+      );
   }
   const failed = results.filter((result) => !result.pass).length;
   const manualRequired = ctx.security.attempts.some(
@@ -713,7 +730,15 @@ export async function runAcceptance(
       (manualRequired ? "manual reconciliation required; " : "") +
       "test accounts retained.",
   );
-  return { pass, results, prefix: ctx.prefix, manualRequired };
+  return {
+    pass,
+    results,
+    prefix: ctx.prefix,
+    manualRequired,
+    authOnly: config.authOnly,
+    retainedAccounts: ctx.provisionedAccounts.length,
+    provisioningUncertain: ctx.provisioningUncertain,
+  };
 }
 
 if (
@@ -721,7 +746,10 @@ if (
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   try {
-    const result = await runAcceptance(process.env);
+    const result = await runAcceptance(
+      process.env,
+      parseArgs(process.argv.slice(2)),
+    );
     if (!result.pass) process.exitCode = 1;
   } catch (error) {
     process.stderr.write(

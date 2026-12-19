@@ -22,7 +22,7 @@ export function syntheticEnvironment(overrides = {}) {
 test("matching dev project and local API pass without mutating inputs", () => {
   const env = syntheticEnvironment();
   const before = { ...env };
-  const result = readConfig(env);
+  const result = readConfig(env, { existingAccounts: true });
   assert.equal(result.allowedProjectRef, ref);
   assert.equal(result.apiUrl, env.ACCEPTANCE_API_URL);
   assert.deepEqual(env, before);
@@ -48,7 +48,10 @@ for (const env of [
   { TEST_USER_B_EMAIL: "SYNTHETIC-A@example.invalid" },
 ])
   test(`guard rejects unsafe configuration variant ${JSON.stringify(Object.keys(env))} ${Object.values(env)[0]?.slice(0, 16)}`, () => {
-    assert.throws(() => readConfig(syntheticEnvironment(env)), SafeError);
+    assert.throws(
+      () => readConfig(syntheticEnvironment(env), { existingAccounts: true }),
+      SafeError,
+    );
   });
 
 test("legacy anon JWT accepted; elevated role rejected", () => {
@@ -69,6 +72,39 @@ test("legacy anon JWT accepted; elevated role rejected", () => {
         syntheticEnvironment({
           ACCEPTANCE_SUPABASE_ANON_KEY: token("service_role"),
         }),
+      ),
+    SafeError,
+  );
+});
+
+test("provisioning is default and does not consume preset account variables", () => {
+  const result = readConfig(syntheticEnvironment());
+  assert.equal(result.authMode, "provision");
+  assert.equal(result.authOnly, false);
+  for (const key of ["emailA", "emailB", "passwordA", "passwordB"])
+    assert.equal(key in result, false);
+  const onlyPublic = syntheticEnvironment();
+  for (const key of Object.keys(onlyPublic))
+    if (key.startsWith("TEST_USER_")) delete onlyPublic[key];
+  assert.equal(readConfig(onlyPublic).authMode, "provision");
+  assert.throws(
+    () => readConfig(onlyPublic, { existingAccounts: true }),
+    SafeError,
+  );
+});
+
+test("auth-only needs no local listener but still rejects supplied remote API URLs", () => {
+  const env = syntheticEnvironment();
+  delete env.ACCEPTANCE_API_URL;
+  const config = readConfig(env, { authOnly: true });
+  assert.equal(config.authOnly, true);
+  assert.equal(config.apiUrl, "http://127.0.0.1:3001");
+  assert.throws(() => readConfig(env), SafeError);
+  assert.throws(
+    () =>
+      readConfig(
+        { ...env, ACCEPTANCE_API_URL: "https://external.example.invalid" },
+        { authOnly: true },
       ),
     SafeError,
   );

@@ -6,13 +6,23 @@ application code, migrations, CI configuration, budgets or dependencies.
 
 ## Before running
 
-Complete the playbook's environment/Auth gates and owner review (M1–M4). Use two
-dedicated, disposable test accounts that you control. The script does not create
-or delete accounts. Test A must have **no saved academic settings**: the script
-checks this before fixture writes, creates synthetic settings, then removes only
-that exact run's settings. It refuses to overwrite pre-existing settings. Existing
-profiles are read controls; attempted cross-user profile updates preserve the
-existing ID. Use no personal academic data in either test account.
+Complete the environment/Auth gates and owner review before a hosted run. The
+default mode creates two throwaway Auth accounts with unique run-prefixed
+addresses on the reserved `example.com` domain and independent crypto-generated
+47-character passwords. Passwords stay only in process memory: they never enter
+an environment variable, file, log or command argument. No existing browser
+account or magic-link session is reused.
+
+In the dev project's Auth settings, **Allow new users to sign up must be on**,
+the **Email provider must be enabled**, and **Confirm email must be off**. Reserved
+addresses cannot complete email confirmation. A rejected address, CAPTCHA,
+disabled signup or rate limit stops the run; the script never retries or changes
+settings, bypasses a challenge, or substitutes a real address.
+
+The optional existing-account mode still requires two dedicated password-enabled
+accounts. Test A must have **no saved academic settings**; the script refuses to
+overwrite existing settings and deletes only settings created by that run.
+Existing profiles are read controls. Use no personal academic data in test accounts.
 
 Review the draft diff before the first run. Confirm the API uses the same dev
 project and is listening locally; start it with the commands already recorded in
@@ -21,23 +31,37 @@ automation, portal integration, SQL seeding or privileged credential is used.
 
 ## Environment variables
 
-Set these in the owner's PowerShell **process environment**, using the password
-manager or interactive prompts. Do not put values in this document, command
-history, a transcript, Git, or repository environment files. The acceptance script
-does not load environment files or read application configuration files.
+The owner provides public dev configuration through process variables or an
+explicitly selected public web environment file. Codex must not open or print its
+values. The script itself reads that file only during owner execution with
+`--web-env PATH`; imports and mocked tests never read real env files. There is no
+automatic file discovery, process-environment mutation, variable interpolation
+or configuration logging.
 
-| Name                             | Meaning / owner source                                                      |
-| -------------------------------- | --------------------------------------------------------------------------- |
-| `ACCEPTANCE_ENV`                 | Explicitly select `dev` or `development`.                                   |
-| `NODE_ENV`                       | Optional; `production` and `prod` are refused independently.                |
-| `ACCEPTANCE_ALLOWED_PROJECT_REF` | Exact dev project reference from Supabase project settings.                 |
-| `ACCEPTANCE_SUPABASE_URL`        | Same dev project's HTTPS root URL from project settings.                    |
-| `ACCEPTANCE_SUPABASE_ANON_KEY`   | Dev anon/publishable API key from project settings.                         |
-| `ACCEPTANCE_API_URL`             | Local academic API root listener; default port 3001.                        |
-| `TEST_USER_A_EMAIL`              | Owner-controlled dedicated test account A, from the owner password manager. |
-| `TEST_USER_A_PASSWORD`           | Account A password, from the owner password manager.                        |
-| `TEST_USER_B_EMAIL`              | Different owner-controlled dedicated test account B.                        |
-| `TEST_USER_B_PASSWORD`           | Account B password, from the owner password manager.                        |
+| Name                             | Meaning / owner source                                                                                       |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `ACCEPTANCE_ENV`                 | Explicitly select `dev` or `development`.                                                                    |
+| `NODE_ENV`                       | Optional; `production` and `prod` are refused independently.                                                 |
+| `ACCEPTANCE_ALLOWED_PROJECT_REF` | Exact dev project reference from Supabase project settings.                                                  |
+| `ACCEPTANCE_SUPABASE_URL`        | Same dev project's HTTPS root URL from project settings.                                                     |
+| `ACCEPTANCE_SUPABASE_ANON_KEY`   | Dev anon/publishable API key from project settings.                                                          |
+| `ACCEPTANCE_API_URL`             | Local academic API root listener for full acceptance; default listener port 3001. Not required by auth-only. |
+
+`--web-env` accepts `.env`, `.env.local`, `.env.development` or
+`.env.development.local` directly inside a `web` directory. Only these public
+fields are consumed: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and an explicit
+expected reference in `VITE_SUPABASE_PROJECT_REF` or
+`ACCEPTANCE_ALLOWED_PROJECT_REF`. Process variables take precedence. API env files
+are refused, and no other file fields become acceptance configuration. Dev mode
+and production refusal remain process-controlled.
+
+The expected project reference must be independently supplied; it is never
+inferred from the URL being checked. The matching-ref and production guards run
+before all network requests, and production refusal also precedes any file read.
+Default provisioning does **not** require any `TEST_USER_*` variables. Only
+`--existing-accounts` consumes `TEST_USER_A_EMAIL`, `TEST_USER_A_PASSWORD`,
+`TEST_USER_B_EMAIL` and `TEST_USER_B_PASSWORD` from the process environment. Do not
+put these optional credentials in command history, transcripts or env files.
 
 The guard requires an exact 20-character project-reference hostname match, HTTPS
 and no Supabase path/query/embedded credentials. The API must be a loopback root
@@ -48,15 +72,36 @@ have timeouts, refuse redirects and do not automatically retry writes. Passwords
 and session tokens stay in process memory; output masks complete emails and never
 prints response bodies, credentials, project URLs or stack traces.
 
-From the Stage 3 checkout root, after the owner has set the variables:
+From the Stage 3 checkout root, after owner approval and public dev configuration:
 
 ```powershell
-node scripts/acceptance/run.mjs
+# Auth only: provisions accounts, proves password sign-in and own-profile reads.
+node scripts/acceptance/run.mjs --auth-only --web-env apps/web/.env.local
+# Full acceptance creates a fresh pair and also uses the local academic API.
+node scripts/acceptance/run.mjs --web-env apps/web/.env.local
+# Optional legacy path for existing password-enabled dedicated accounts:
+node scripts/acceptance/run.mjs --auth-only --existing-accounts
 ```
 
-Close that PowerShell session afterwards. The script signs out only the sessions
-it creates; the two accounts remain. Do not run this command in CI or during PR
-preparation. It makes synthetic hosted writes and belongs to manual gate M6.
+Omit `--web-env` when all public configuration comes from process variables.
+Auth-only needs no local API listener; full mode still requires the API and its
+process `ACCEPTANCE_API_URL`. Fixing authentication lets full mode proceed into
+hosted fixture writes; auth-only deliberately stops before that. Both commands
+are hosted operations: do not run them in CI or during PR preparation. Every
+signup/sign-in session is signed out; the public key cannot delete accounts.
+
+Successful provisioning ends with exactly:
+
+```text
+throwaway accounts retained by design: 2, run prefix <prefix>
+```
+
+On partial failure the count is truthfully 0, 1 or 2. A lost or malformed response
+marks additional creation as unknown; the owner can inspect Auth users by run
+prefix. No generated email, password or token is printed. Signup itself creates
+accounts and may trigger profile creation even when confirmation blocks a session.
+“No fixtures” means no timetable, settings, calendar, source or attendance test
+rows, not zero Auth side effects. Existing-account mode creates no throwaways.
 
 ## Checks and output
 
@@ -64,7 +109,17 @@ Each check prints `PASS` or `FAIL` with a short reason. Any failure gives a nonz
 exit status; cleanup runs in `finally` even after setup, upload or extraction
 failure. A successful mocked test run is not a hosted acceptance result.
 
-- Authentication: the API rejects absent and malformed bearer tokens.
+Signup/sign-in/profile failures show only the account label, stage, numeric HTTP
+status, an allowlisted error category and one setting to check. Unknown server
+messages become `unclassified`; raw response bodies are never printed. Signup
+without a session stops immediately before any academic fixture preparation,
+including for confirmation-required, disabled signup, rate-limit and address
+policy errors. No automatic retry or subsequent account signup follows a blocker.
+
+- Authentication: default mode signs up each account, requires a session, proves
+  fresh password sign-in with the same identity and reads its own profile ID.
+  Auth-only prints separate A/B results and stops there. Full mode also checks
+  API rejection of absent and malformed bearer tokens.
 - Storage: A uploads the checked-in CSV through the real import API and reaches
   Ready; A reads byte-identical contents. B cannot read/delete that source through
   the API, download/list its object directly, or upload directly even into B's

@@ -1,9 +1,13 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { runAcceptance } from "./run.mjs";
+import { runAcceptance as runWithMode } from "./run.mjs";
 import { SafeError } from "./safety.mjs";
 const { Response } = globalThis;
+// The pre-existing security/cleanup matrix deliberately exercises the optional
+// existing-account path. Provisioning/default-mode lifecycle has separate tests.
+const runAcceptance = (env, options = {}) =>
+  runWithMode(env, { existingAccounts: true, ...options });
 
 const ownerA = "00000000-0000-4000-8000-000000000001";
 const ownerB = "00000000-0000-4000-8000-000000000002";
@@ -80,6 +84,10 @@ function backend(behavior = {}) {
       });
     }
     if (path === "/auth/v1/logout") return new Response(null, { status: 204 });
+    if (path === "/rest/v1/profiles")
+      return Response.json([
+        { id: auth === "Bearer synthetic-token-a" ? ownerA : ownerB },
+      ]);
     if (path.startsWith("/v1/semesters/") && path.endsWith("/sources"))
       return Response.json({}, { status: 401 });
     if (path.startsWith("/v1/timetables/") && path.endsWith("/imports")) {
@@ -505,6 +513,74 @@ for (const failure of ["insertBadJson", "insertBodyFails"])
     assert.ok(output.some((line) => line.includes(state.roguePath)));
     assert.ok(!output.join("\n").includes("synthetic-token-b"));
   });
+
+test("full default provisioning still exercises CSV isolation and normal cleanup", async () => {
+  const { state, fetch } = backend();
+  const output = [];
+  let provisioned = 0;
+  const fetchImpl = async (url, options) => {
+    if (url.pathname === "/auth/v1/signup") {
+      const body = JSON.parse(options.body);
+      const label = ++provisioned === 1 ? "a" : "b";
+      assert.ok(body.email.endsWith("-" + label + "@example.com"));
+      assert.ok(body.password.length >= 32);
+      return Response.json({
+        access_token: "synthetic-signup-token-" + label,
+        refresh_token: "synthetic-signup-refresh-" + label,
+        expires_in: 3600,
+        user: { id: label === "a" ? ownerA : ownerB },
+      });
+    }
+    if (url.pathname === "/auth/v1/token") {
+      const body = JSON.parse(options.body);
+      const label = body.email.endsWith("-a@example.com") ? "a" : "b";
+      // Reuse the existing in-memory backend's A/B identity routing.
+      return fetch(url, {
+        ...options,
+        body: JSON.stringify({
+          ...body,
+          email: "synthetic-" + label + "@example.invalid",
+        }),
+      });
+    }
+    return fetch(url, options);
+  };
+  const result = await runWithMode(env(), {
+    fetchImpl,
+    write: (line) => output.push(line),
+    coverageSteps: {
+      async prepareCoverage(ctx) {
+        ctx.scope = {
+          semester,
+          section: "synthetic-section",
+          version: "synthetic-version",
+          sectionLabel: ctx.prefix + "-Acceptance Section",
+        };
+      },
+      async runCoverage() {},
+      async cleanupCoverage() {
+        state.cleanup = true;
+      },
+      async retainedCoverage() {
+        return { total: 1, counts: { academic_sources: 1 } };
+      },
+    },
+  });
+  assert.equal(result.pass, true, output.join("\n"));
+  assert.equal(provisioned, 2);
+  assert.equal(state.source.status, "deleted");
+  assert.equal(state.cleanup, true);
+  assert.equal(
+    state.calls.filter((call) => call.path === "/auth/v1/logout").length,
+    4,
+  );
+  assert.ok(
+    output.includes(
+      "throwaway accounts retained by design: 2, run prefix " + result.prefix,
+    ),
+  );
+  assert.equal(output.join("\n").includes("@example.com"), false);
+});
 
 test("partial setup failure still cleans a reserved source and both sessions", async () => {
   const { state, fetch } = backend();
