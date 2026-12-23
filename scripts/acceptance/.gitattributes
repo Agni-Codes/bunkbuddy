@@ -1,0 +1,4 @@
+# Preserve generator bytes when a Windows checkout enables core.autocrlf.
+fixtures/*.csv text eol=lf
+fixtures/*.pdf -text
+fixtures/*.png -text
