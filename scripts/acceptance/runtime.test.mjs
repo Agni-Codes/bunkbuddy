@@ -2,7 +2,9 @@ import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { runAcceptance as runWithMode } from "./run.mjs";
-import { SafeError } from "./safety.mjs";
+import { Inconclusive, SafeError } from "./safety.mjs";
+import { parseArgs } from "./config.mjs";
+import { checkLimit } from "./m7-files.mjs";
 const { Response } = globalThis;
 // The pre-existing security/cleanup matrix deliberately exercises the optional
 // existing-account path. Provisioning/default-mode lifecycle has separate tests.
@@ -88,6 +90,12 @@ function backend(behavior = {}) {
       return Response.json([
         { id: auth === "Bearer synthetic-token-a" ? ownerA : ownerB },
       ]);
+    if (
+      path.startsWith("/v1/semesters/") &&
+      path.endsWith("/sources") &&
+      behavior.unauthorizedRead
+    )
+      return Response.json([]);
     if (path.startsWith("/v1/semesters/") && path.endsWith("/sources"))
       return Response.json({}, { status: 401 });
     if (path.startsWith("/v1/timetables/") && path.endsWith("/imports")) {
@@ -111,6 +119,8 @@ function backend(behavior = {}) {
       );
     if (path.startsWith("/v1/sources/")) {
       if (auth === "Bearer synthetic-token-b") {
+        if (behavior.apiReadAllowed && method === "GET")
+          return new Response(state.bytes);
         if (method === "DELETE" && behavior.apiDeleteAllowed) {
           if (behavior.apiDeleteLosesMetadata) state.sourceMissing = true;
           if (behavior.apiDeleteRetiresSource) {
@@ -128,6 +138,7 @@ function backend(behavior = {}) {
       }
       if (path.endsWith("/deletion-plan"))
         return Response.json({
+          source_id: state.source.id,
           source_revision: state.source.revision,
           events: [],
         });
@@ -154,6 +165,8 @@ function backend(behavior = {}) {
       }
     }
     if (path.startsWith("/storage/v1/object/authenticated/")) {
+      if (behavior.directReadAllowed && state.source.status === "ready")
+        return new Response(state.bytes);
       if (
         auth === "Bearer synthetic-token-a" &&
         state.source.status === "deleted"
@@ -172,7 +185,9 @@ function backend(behavior = {}) {
       return Response.json({}, { status: 403 });
     }
     if (path === "/storage/v1/object/list/academic-sources")
-      return Response.json([]);
+      return Response.json(
+        behavior.listAllowed ? [{ name: "original.csv" }] : [],
+      );
     if (
       path.startsWith("/storage/v1/object/academic-sources") &&
       method === "POST"
@@ -261,10 +276,15 @@ test("CSV/API/Storage workflow checks no-op delete responses and finally invento
     assert.ok(!output.join("\n").includes(secret));
 });
 
-async function securityScenario(behavior, coverageOverrides = {}) {
+async function securityScenario(
+  behavior,
+  coverageOverrides = {},
+  options = {},
+) {
   const { state, fetch } = backend(behavior);
   const output = [];
   const result = await runAcceptance(env(), {
+    ...options,
     fetchImpl: fetch,
     write: (line) => output.push(line),
     coverageSteps: {
@@ -288,6 +308,256 @@ async function securityScenario(behavior, coverageOverrides = {}) {
   });
   return { state, output, result };
 }
+
+test("M7 and existing accounts use the same guards before any network request", async () => {
+  const flags = parseArgs(["--m7", "--existing-accounts"]);
+  assert.equal(flags.m7, true);
+  assert.equal(flags.existingAccounts, true);
+  const fetchImpl = mock.fn();
+  for (const [environment, options] of [
+    [env({ ACCEPTANCE_ENV: "production" }), flags],
+    [env({ ACCEPTANCE_ALLOWED_PROJECT_REF: "mismatched" }), flags],
+    [env(), { ...flags, authOnly: true }],
+  ])
+    await assert.rejects(
+      runWithMode(environment, { ...options, fetchImpl }),
+      SafeError,
+    );
+  assert.equal(fetchImpl.mock.callCount(), 0);
+});
+
+for (const outcome of ["PASS", "INCONCLUSIVE", "FAIL"])
+  test(
+    "M7 runs after isolation, preserves cleanup and reports " + outcome,
+    async () => {
+      const order = [];
+      let prefix;
+      const { result, output, state } = await securityScenario(
+        {},
+        {
+          async runCoverage(ctx) {
+            prefix = ctx.prefix;
+            order.push("isolation");
+          },
+          async inspectCoverage() {
+            order.push("inspect");
+          },
+          async runM7(ctx) {
+            order.push("M7");
+            assert.equal(ctx.prefix, prefix);
+            assert.equal(ctx.csvImport.batch.id, ctx.csvSource.id);
+            assert.equal(ctx.csvSource.status, "ready");
+            await ctx.check("M7 OCR accuracy", async () => {
+              if (outcome !== "PASS")
+                throw new Inconclusive(
+                  "OCR matches 2/3 (66.7%), threshold 80%",
+                );
+            });
+            if (outcome === "FAIL")
+              await ctx.check("M7 mock error", () => {
+                throw new Error("response omitted sentinel");
+              });
+          },
+        },
+        parseArgs(["--m7", "--existing-accounts"]),
+      );
+      assert.deepEqual(order, ["isolation", "inspect", "M7", "inspect"]);
+      assert.equal(result.status, outcome);
+      assert.equal(result.pass, outcome === "PASS");
+      assert.ok(output.at(-1).startsWith("Summary | " + outcome + " |"));
+      assert.equal(
+        output.some((line) => line.includes("INCONCLUSIVE | M7 OCR accuracy")),
+        outcome !== "PASS",
+      );
+      assert.equal(state.cleanup, true);
+      assert.equal(state.source.status, "deleted");
+      assert.ok(output.includes("retained by design: 1 (academic_sources=1)"));
+      assert.ok(
+        !/synthetic-(password|token|refresh)|@|omitted sentinel|sb_publishable/.test(
+          output.join("\n"),
+        ),
+      );
+    },
+  );
+
+for (const breach of [
+  "updateAllowed",
+  "unauthorizedRead",
+  "apiReadAllowed",
+  "directReadAllowed",
+  "listAllowed",
+])
+  test(
+    "M7 requires manual verification after an isolation breach: " + breach,
+    async () => {
+      const runM7 = mock.fn();
+      const { result, output, state } = await securityScenario(
+        { [breach]: true },
+        { runM7 },
+        { m7: true },
+      );
+      assert.equal(runM7.mock.callCount(), 0);
+      assert.equal(state.cleanup, true);
+      assert.equal(result.status, "FAIL");
+      assert.ok(
+        output.some((line) =>
+          line.startsWith("FAIL | SECURITY: write was allowed"),
+        ),
+      );
+      assert.ok(output.includes("MANUAL CLEANUP REQUIRED"));
+      assert.ok(output.includes("Run prefix: " + result.prefix));
+    },
+  );
+
+for (const action of ["keep", "delete"])
+  test(
+    "M7 sends the exact " +
+      action +
+      " plan and verifies both users after retirement",
+    async () => {
+      const reads = [];
+      let receipt;
+      const { result } = await securityScenario(
+        {},
+        {
+          async runM7(ctx) {
+            const original = {
+              api: ctx.api,
+              rest: ctx.rest,
+              request: ctx.request,
+            };
+            const id = sourceId;
+            const source = {
+              ...ctx.csvSource,
+              id,
+              object_key: ownerA + "/" + id + "/original.pdf",
+              size_bytes: 3,
+            };
+            const event = {
+              id: "holiday",
+              user_id: ownerA,
+              semester_id: semester,
+              title: ctx.prefix + "-holiday",
+              revision: 7,
+              supporting_sources: 2,
+            };
+            ctx.track("academic_sources", id);
+            ctx.sources.set(id, source);
+            ctx.rest = async (table) => {
+              if (table === "academic_sources")
+                return { ok: true, data: [source] };
+              assert.equal(table, "event_evidence");
+              return {
+                ok: true,
+                data: [id, ctx.csvSource.id].map((source_id) => ({
+                  source_id,
+                  semester_id: semester,
+                  user_id: ownerA,
+                  event_id: event.id,
+                  source_deleted: false,
+                })),
+              };
+            };
+            ctx.api = async (path, opts) => {
+              if (path.endsWith("/deletion-plan"))
+                return {
+                  ok: true,
+                  data: { source_id: id, source_revision: 2, events: [event] },
+                };
+              assert.equal(opts.method, "DELETE");
+              assert.equal(path, "/v1/sources/" + id);
+              receipt = opts.body;
+              source.status = "deleted";
+              return { ok: true };
+            };
+            ctx.request = async (_base, path, { user }) => {
+              assert.ok(path.endsWith("/" + source.object_key));
+              reads.push(user);
+              return source.status === "ready"
+                ? { ok: true, bytes: new Uint8Array(3) }
+                : { ok: false, status: 403 };
+            };
+            try {
+              await ctx.cleanupSource(id, {
+                action,
+                expectedEvents: [event.id],
+                both: true,
+              });
+            } finally {
+              ctx.sources.delete(id);
+              Object.assign(ctx, original);
+            }
+          },
+        },
+        { m7: true },
+      );
+      assert.equal(result.pass, true);
+      assert.deepEqual(reads, ["A", "A", "B"]);
+      assert.deepEqual(receipt, {
+        revision: 2,
+        keep_imported_classes: true,
+        event_action: action,
+        event_revisions: [{ id: "holiday", revision: 7 }],
+        delete_shared_confirmed: action === "delete",
+      });
+    },
+  );
+
+test("M7 accepted limit probe is retired via the API and remains a hard failure with a cleanup block", async () => {
+  let retired = false;
+  const { result, output, state } = await securityScenario(
+    {},
+    {
+      async runM7(ctx) {
+        const original = { api: ctx.api, rest: ctx.rest, request: ctx.request };
+        let row;
+        ctx.api = async (path, opts) => {
+          if (path.endsWith("/sources") && opts?.method === "POST") {
+            const id = opts.headers["Idempotency-Key"];
+            row = {
+              ...ctx.csvSource,
+              id,
+              original_filename: opts.body.get("file").name,
+              object_key: ownerA + "/" + id + "/original.txt",
+            };
+            return { ok: true, data: row };
+          }
+          if (path.endsWith("/" + row.id + "/deletion-plan"))
+            return {
+              ok: true,
+              data: { source_id: row.id, source_revision: 2, events: [] },
+            };
+          if (path.endsWith("/" + row.id) && opts?.method === "DELETE") {
+            retired = true;
+            row.status = "deleted";
+            return { ok: true };
+          }
+          return original.api(path, opts);
+        };
+        ctx.rest = async (table, opts) =>
+          table === "academic_sources" && opts.query.id === "eq." + row.id
+            ? { ok: true, data: [row] }
+            : original.rest(table, opts);
+        await ctx.check("M7 unsupported file", () => checkLimit(ctx, false));
+      },
+    },
+    { m7: true },
+  );
+  assert.equal(retired, true);
+  assert.equal(state.cleanup, true);
+  assert.equal(result.status, "FAIL");
+  assert.ok(
+    output.some((line) => line.startsWith("FAIL | LIMIT NOT ENFORCED")),
+  );
+  assert.ok(output.includes("MANUAL CLEANUP REQUIRED"));
+  assert.ok(output.some((line) => line.includes("original.txt")));
+  assert.ok(output.includes("retained by design: 1 (academic_sources=1)"));
+  assert.ok(
+    !/synthetic-(password|token|refresh)|@|sb_publishable/.test(
+      output.join("\n"),
+    ),
+  );
+});
 
 test("direct INSERT success stays a security failure and exact-path manual residual despite filtered reads", async () => {
   const { result, state, output } = await securityScenario({
