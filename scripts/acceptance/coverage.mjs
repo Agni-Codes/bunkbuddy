@@ -2,6 +2,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { setTimeout } from "node:timers/promises";
 import { URL } from "node:url";
+import { uploadFile } from "./m7-files.mjs";
 
 // Keep this inventory explicit: adding a user-data table requires reviewing its
 // fixture path, isolation probe and cleanup semantics, not silently skipping it.
@@ -326,55 +327,33 @@ export async function prepareCoverage(ctx) {
   });
 }
 
-async function upload(ctx, path, fixture, mime, extraHeaders = {}) {
-  const id = randomUUID(),
-    bytes = await readFile(new URL("./fixtures/" + fixture, import.meta.url));
+export async function upload(
+  ctx,
+  path,
+  fixture,
+  mime,
+  headers = {},
+  options = {},
+) {
+  const bytes = await readFile(
+    new URL("./fixtures/" + fixture, import.meta.url),
+  );
   ctx.assert(
     bytes.length > 0 && bytes.length < 100_000,
     "Calendar fixture must be below 100 KB",
   );
-  // Register before the request, so an ambiguous network response is still
-  // reconciled by the finally cleanup using the exact idempotency identity.
-  ctx.track("academic_sources", id);
-  ctx.sources.set(id, { id, semester_id: ctx.scope.semester });
-  ctx.security.reserve({
-    kind: "source",
-    bucket: "academic-sources",
-    path:
-      ctx.users.A.id +
-      "/" +
-      id +
-      "/original." +
-      (mime === "application/pdf" ? "pdf" : "png"),
-    sourceId: id,
-    operation: "INSERT",
-    expected: true,
+  return uploadFile(ctx, {
+    path,
+    filename: fixture,
+    mime,
+    bytes,
+    headers,
+    extension: mime === "application/pdf" ? "pdf" : "png",
+    repeatSourceId: options.repeatSourceId,
   });
-  const form = new globalThis.FormData();
-  form.append(
-    "file",
-    new globalThis.Blob([bytes], { type: mime }),
-    ctx.prefix + "-" + fixture,
-  );
-  const result = ok(
-    ctx,
-    await ctx.api(path, {
-      method: "POST",
-      body: form,
-      headers: { "Idempotency-Key": id, ...extraHeaders },
-    }),
-    "Synthetic calendar upload failed",
-  );
-  const source = result.source ?? result;
-  ctx.assert(
-    source.id === id && source.status === "ready",
-    "Calendar upload did not reach Ready",
-  );
-  ctx.sources.set(id, source);
-  return result;
 }
 
-async function extraction(ctx, source, batch) {
+export async function extraction(ctx, source, batch) {
   const id = randomUUID();
   ctx.track("extraction_runs", id);
   ok(
@@ -400,13 +379,17 @@ async function extraction(ctx, source, batch) {
       await ctx.api("/v1/extractions/" + id),
       "Extraction status read failed",
     );
+    ctx.assert(
+      detail?.run?.id === id,
+      "Extraction status returned a different run.",
+    );
     if (detail.run.status !== "running") {
       ctx.assert(
         detail.run.status === "completed",
         "Synthetic extraction failed or returned partial results",
       );
       ctx.assert(
-        detail.candidates.length > 0,
+        Array.isArray(detail?.candidates) && detail.candidates.length > 0,
         "Synthetic extraction returned no candidates",
       );
       return detail;
@@ -482,6 +465,7 @@ async function academicFixtures(ctx) {
     revision.batch?.id && !revision.repeated,
     "Revised fixture did not create an independent comparison",
   );
+  ctx.m6CalendarSources = [revision.source.id, source.id];
   await extraction(ctx, revision.source, revision.batch);
   const latest = ok(
     ctx,
@@ -630,6 +614,15 @@ export async function runCoverage(ctx) {
         "Owner positive-control row is missing; isolation is not proven",
       );
       const hidden = await rows(ctx, table, query, "B");
+      if (hidden.length)
+        ctx.unexpectedRead?.({
+          kind: "row",
+          table,
+          operation: "SELECT",
+          identity: own.length
+            ? identityFor(table, own[0])
+            : { user_id: ctx.users.A.id },
+        });
       ctx.assert(
         hidden.length === 0,
         "Cross-user read exposed another account's rows",

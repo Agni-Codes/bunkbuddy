@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { URL } from "node:url";
 
 export class SafeError extends Error {}
+export class Inconclusive extends SafeError {}
 
 function required(env, name) {
   const value = env[name];
