@@ -90,8 +90,10 @@ node scripts/acceptance/run.mjs --auth-only --web-env apps/web/.env.local
 node scripts/acceptance/run.mjs --auth-only --account-a-only --web-env apps/web/.env.local
 # Full acceptance creates a fresh pair and also uses the local academic API.
 node scripts/acceptance/run.mjs --web-env apps/web/.env.local
-# Optional legacy path for existing password-enabled dedicated accounts:
+# Optional path for existing password-enabled dedicated accounts:
 node scripts/acceptance/run.mjs --auth-only --existing-accounts
+# Owner-only M6 isolation followed by M7 with the same two password accounts
+node scripts/acceptance/run.mjs --m7 --existing-accounts --web-env apps/web/.env.local
 ```
 
 Omit `--web-env` when all public configuration comes from process variables.
@@ -154,10 +156,47 @@ policy errors. No automatic retry or subsequent account signup follows a blocker
   and cross-user UPDATE probes. Constraint errors do not count as authorization
   denials. A successful, empty RLS-filtered UPDATE counts only with an unchanged
   owner snapshot; unseeded sync writes require an authorization denial.
-- Synthetic fixtures exercise the existing timetable RPC, CSV staging, PDF/OCR
+- M6 fixtures exercise the existing timetable RPC, CSV staging, PDF/OCR
   extraction, review of a synthetic **non-exam** holiday and revised-source
-  comparison. Other extracted candidates remain unreviewed; exam dates are never
-  confirmed. Synthetic dates do not represent university dates.
+  comparison. M6 leaves the other candidates unreviewed. All fixture dates are synthetic.
+
+### M7 academic workflows
+
+`--m7` runs only after the full isolation checks pass. It reuses their two
+accounts, run prefix, semester, section, timetable and cleanup ledger. Use the
+dedicated password accounts above for the established owner workflow. Omitting
+`--existing-accounts` selects the usual provisioning mode. Combining `--m7`
+with `--auth-only` fails before network access. Run the local academic API with
+its extraction worker available and allow the run to finish cleanup.
+
+- **CSV** commits the three staged fixture classes, checks all 16 export
+  columns against persisted rows and uploads the exact export. It updates
+  those three matches using their revisions and skips the original M6 class.
+  A final read checks identities, values and revision changes.
+- **PDF** retires the M6 comparison first. On a fresh copy it verifies the
+  page, quoted lines, exact dates and categories, accepts a holiday, confirms
+  the synthetic MSE date and rejects the semester line. It checks both the
+  stored decisions and the resulting event set. Official verification stays off.
+- **OCR** scores the PNG against three distinct one-day ranges and categories.
+  The threshold is **80%** (all three with this fixture). Lower recall prints
+  the fraction and **INCONCLUSIVE** and exits nonzero after cleanup. A failed,
+  partial, empty or timed-out extraction fails. A hard failure takes precedence.
+  The score measures recall, so extra candidates do not raise it or lower it.
+- **Re-import** moves the exam from February 9 to 11, 2028, adds a closure
+  and withdraws the holiday. D4 compares against accepted events, so the
+  previously rejected semester line is proposed again and rejected again.
+  The run confirms the revised exam, checks the original IDs and repeats the
+  upload to verify that the same batch and events remain without duplicates.
+- **Deletion** merges holiday evidence from an additional PDF and deletes that
+  copy with `keep`. The event must survive. It retires the revised and original
+  PDFs with `delete` and requires an empty event set. A must be able to download
+  the originals before retirement. A and B must both lose direct Storage access
+  afterwards. Shared deletion requires complete live evidence tied to this
+  run's sources, owner, semester and event prefix.
+- **Limits** sends a 15,000,001-byte PDF built in memory and an unsupported
+  text file. The API must return `413 file_too_large` and `422 invalid_document`
+  respectively. Each reserved ID must have no source row, visible Storage
+  listing or downloadable object. A rate limit or unrelated failure cannot pass.
 
 ### Cleanup and retention
 
@@ -195,6 +234,11 @@ failed run to conceal incomplete cleanup.
 ### If a denial test fails
 
 An unexpectedly allowed write immediately records **`FAIL | SECURITY: write was allowed`**.
+In M7 an unexpectedly successful denial probe uses that same security label
+with the operation shown. An accepted prohibited upload or evidence that it
+was stored records **`FAIL | LIMIT NOT ENFORCED`**. M7 prints the manual
+cleanup block for these failures even when automatic cleanup succeeds. Check
+the exact identities for residual data and preserve the audit records.
 That failure survives cleanup success or error, and the script exits nonzero.
 Separate probes and cleanup continue for the remaining resources. Denied reads,
 constraint errors and genuine empty, unchanged RLS-filtered updates are not
@@ -228,8 +272,9 @@ visibility. The script prints the same limitation for each table.
 Source deletion's successful API contract reports the server-side removal, and
 the script checks the tombstone and denied downloads. Because Storage read RLS
 also hides retired objects, these user credentials cannot independently inspect
-physical bucket absence after retirement. The owner's Storage verification in M7
-remains required. Browser authentication/persistence, UI acceptance and container
+physical bucket absence after retirement or exclude hidden objects left by
+rejected uploads. The owner must verify physical absence separately in Storage.
+Browser authentication/persistence, visual UI acceptance and container
 checks remain separate manual gates.
 
 ## Synthetic standalone fixtures
@@ -239,6 +284,7 @@ checks remain separate manual gates.
 | `acceptance-timetable.csv`                | Three synthetic classes, separate lab/theory entries, explicit attendance units, unknown faculty/room. |    245 |
 | `acceptance-calendar-text.pdf`            | One text PDF page containing three synthetic academic events.                                          |  1,071 |
 | `acceptance-calendar-ocr.png`             | Rendered image of that same synthetic PDF page.                                                        | 73,711 |
+| `acceptance-calendar-revised.pdf`         | Changed MSE date, added closure, removed holiday and unchanged semester line.                          |  1,072 |
 
 All files are under 100 KB and contain no people, real names, email addresses or
 personal data. The CSV targets `Acceptance Section`; the script reads this actual
