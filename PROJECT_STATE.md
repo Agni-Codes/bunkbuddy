@@ -1,6 +1,8 @@
 # BunkBuddy project state
 
-Stage 3 status — December 16, 2026 (Asia/Calcutta): the worktree was clean apart from the A1/A2 evidence, now committed on `stage3/evidence` (`6224d19`), based on `origin/main` `6e1ff81`. Earlier milestone/Lighthouse sections below are historical; the Stage 3 evidence at the end is current. Hosted acceptance remains pending.
+Stage 3 status — December 23, 2026 (Asia/Calcutta). The owner reported M6 PASS (218/218) on hosted dev. M5 remains partial and M7 is planned. The [latest Stage 3 evidence](#stage-3-acceptance-evidence--december-23-2026) records the scope and limits of that result.
+
+Stage 3 baseline — December 16, 2026 (Asia/Calcutta). The worktree was clean apart from the A1/A2 evidence, committed on `stage3/evidence` (`6224d19`), based on `origin/main` `6e1ff81`. Hosted acceptance was pending at that point. The milestone, Lighthouse and browser smoke notes below preserve the earlier record.
 
 ## Verified integration baseline
 
@@ -74,3 +76,16 @@ Run these later in owner-controlled PowerShell terminals after the dev env files
 - The owner reported correcting the env files and signing in; their values were not opened or independently audited. The recheck observed a signed-in account, academic rules loading with a Save control, and authenticated Timetable/Calendar empty states with no available semester. The session survived a Calendar refresh and navigation back to Settings. No Save, create, upload, delete or sign-out action was taken.
 - Still open: the read-only GET to http://localhost:3001/healthz returned ERR_CONNECTION_REFUSED. A different configured API port remains possible and was not verified. API process/port/health must be confirmed before acceptance; S2 is an instructions-only PASS, not a runtime-health PASS.
 - Hosted writes, two-account isolation, CRUD, CSV/PDF/image/re-import acceptance and populated Today/Week/Month views remain unverified. Cleanup scheduling and object-level hosted migration verification also remain pending. Historical SQL-content equality cannot be established from hosted version/name metadata alone.
+
+## Stage 3 acceptance evidence — December 23, 2026
+
+- **M3 | APPROVED.** The owner approved the acceptance harness at [`d0c30cb`](https://github.com/Agni-Codes/bunkbuddy/commit/d0c30cb0804f232c48f4ea658f2acaaf12c097a2).
+- **PR #31 | MERGED.** GitHub confirms that [PR #31](https://github.com/Agni-Codes/bunkbuddy/pull/31) was squash-merged into `main` at [`358dbe6aaebe2643442b547abadcb228fb63d19e`](https://github.com/Agni-Codes/bunkbuddy/commit/358dbe6aaebe2643442b547abadcb228fb63d19e).
+- **M5 | PARTIAL.** The two-account isolation evidence comes from M6. The dashboard uses static demo data for subjects and attendance, so those screens cannot establish hosted persistence or isolation.
+- **M6 | PASS (owner-reported).** 218/218 hosted dev checks passed with zero failures. The original accounts used magic links and had no passwords. The owner ran the password-based checks with two dedicated test accounts using `--existing-accounts`.
+- **M7 | PLANNED.** The owner will run automated API acceptance and perform manual visual checks in the UI. Physical Storage verification remains open.
+
+### Known M6 coverage limits
+
+- `sync_runs` and `sync_snapshots` were unseeded. Each covered read isolation and write denial only. Account B saw zero rows and could not insert or update. Neither check established whether B could read a seeded row belonging to A.
+- Source deletion checks covered the API result, the tombstone and denied downloads. Storage policies can hide a retired object even if its bytes remain. During M7, the owner must verify that the deleted object is absent from the private `academic-sources` bucket in the Supabase dashboard. See the [acceptance guide](https://github.com/Agni-Codes/bunkbuddy/blob/358dbe6aaebe2643442b547abadcb228fb63d19e/docs/acceptance-dev.md#known-coverage-limits).
