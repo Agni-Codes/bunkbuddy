@@ -42,6 +42,44 @@ test("process-only configuration never reads a file", async () => {
   assert.equal(readText.mock.callCount(), 0);
 });
 
+test("the owner can select a mail domain only through process configuration", async () => {
+  const options = { webEnvPath: filePath };
+  const reader = {
+    readText: async () =>
+      syntheticFile + "\nACCEPTANCE_EMAIL_DOMAIN=ignored.test",
+  };
+  const config = await loadConfig(publicValues, options, reader);
+  assert.equal(config.emailDomain, "example.com");
+  const custom = await loadConfig(
+    { ...publicValues, ACCEPTANCE_EMAIL_DOMAIN: "QA-Mail.example.test" },
+    options,
+    reader,
+  );
+  assert.equal(custom.emailDomain, "qa-mail.example.test");
+});
+
+test("invalid mail domains stop before signup and are never echoed", async () => {
+  for (const domain of [
+    "",
+    "localhost",
+    "a@b.test",
+    "https://mail.test",
+    "mail.test:25",
+    "a..test",
+    "-mail.test",
+    "mail-.test",
+    "127.0.0.1",
+    "mail.test\n",
+    "a".repeat(64) + ".test",
+    "mail.".repeat(41) + "test",
+  ]) {
+    await assert.rejects(
+      loadConfig({ ...publicValues, ACCEPTANCE_EMAIL_DOMAIN: domain }),
+      { message: "Invalid ACCEPTANCE_EMAIL_DOMAIN. Use a bare mail domain." },
+    );
+  }
+});
+
 test("default mode does not read preset credentials or unrelated process values", async () => {
   const supplied = { ...publicValues };
   for (const name of [

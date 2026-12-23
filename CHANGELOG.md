@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Improve Stage 3 dev acceptance with safe Auth error diagnostics, an owner-selected mail domain and an optional single-account signup check. Full acceptance still requires two distinct users.
+
 - Change the Lighthouse FID gate from worst-of-3 to median-of-5, retaining the 100 ms threshold after first-attempt outliers of 150 ms (#19) and 153 ms (#25) passed on rerun. Use median-run performance/accessibility, median LCP and pessimistic CLS with unchanged numeric budgets; add no warm-up or total-blocking-time assertion.
 
 - Finish remaining release hardening on the already-merged M3/M4b workspace: guard late academic-rule responses, share Settings account access, add aggregate database/runtime/browser checks and scoped tooling patches, and refresh merged-state release documentation. Preserve #26 startup safeguards and all Lighthouse budgets; no new migration or hosted rollout.

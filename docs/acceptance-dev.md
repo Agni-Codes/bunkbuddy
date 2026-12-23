@@ -8,7 +8,7 @@ application code, migrations, CI configuration, budgets or dependencies.
 
 Complete the environment/Auth gates and owner review before a hosted run. The
 default mode creates two throwaway Auth accounts with unique run-prefixed
-addresses on the reserved `example.com` domain and independent crypto-generated
+addresses and independent crypto-generated
 47-character passwords. Passwords stay only in process memory: they never enter
 an environment variable, file, log or command argument. No existing browser
 account or magic-link session is reused.
@@ -17,7 +17,15 @@ In the dev project's Auth settings, **Allow new users to sign up must be on**,
 the **Email provider must be enabled**, and **Confirm email must be off**. Reserved
 addresses cannot complete email confirmation. A rejected address, CAPTCHA,
 disabled signup or rate limit stops the run; the script never retries or changes
-settings, bypasses a challenge, or substitutes a real address.
+settings, bypasses a challenge, or substitutes another domain.
+
+The owner chooses the mail domain for hosted provisioning. Set
+`ACCEPTANCE_EMAIL_DOMAIN` in the process to a bare domain you control with a
+real mail server. The script keeps the unique `acceptance-<UUID>-a` and
+`acceptance-<UUID>-b` local parts. It checks domain syntax before signup without
+performing a DNS lookup or sending test mail. If unset, the domain remains
+`example.com`. A provider that checks mail delivery may reject this reserved
+default. The script never chooses a replacement or prints the address.
 
 The optional existing-account mode still requires two dedicated password-enabled
 accounts. Test A must have **no saved academic settings**; the script refuses to
@@ -46,6 +54,7 @@ or configuration logging.
 | `ACCEPTANCE_SUPABASE_URL`        | Same dev project's HTTPS root URL from project settings.                                                     |
 | `ACCEPTANCE_SUPABASE_ANON_KEY`   | Dev anon/publishable API key from project settings.                                                          |
 | `ACCEPTANCE_API_URL`             | Local academic API root listener for full acceptance; default listener port 3001. Not required by auth-only. |
+| `ACCEPTANCE_EMAIL_DOMAIN`        | Optional owner-selected mail domain for provisioning only. Process only, defaults to `example.com`.          |
 
 `--web-env` accepts `.env`, `.env.local`, `.env.development` or
 `.env.development.local` directly inside a `web` directory. Only these public
@@ -77,6 +86,8 @@ From the Stage 3 checkout root, after owner approval and public dev configuratio
 ```powershell
 # Auth only: provisions accounts, proves password sign-in and own-profile reads.
 node scripts/acceptance/run.mjs --auth-only --web-env apps/web/.env.local
+# Diagnostic only: at most one signup, even if A succeeds.
+node scripts/acceptance/run.mjs --auth-only --account-a-only --web-env apps/web/.env.local
 # Full acceptance creates a fresh pair and also uses the local academic API.
 node scripts/acceptance/run.mjs --web-env apps/web/.env.local
 # Optional legacy path for existing password-enabled dedicated accounts:
@@ -90,7 +101,13 @@ hosted fixture writes; auth-only deliberately stops before that. Both commands
 are hosted operations: do not run them in CI or during PR preparation. Every
 signup/sign-in session is signed out; the public key cannot delete accounts.
 
-Successful provisioning ends with exactly:
+`--account-a-only` requires `--auth-only` and cannot be used with
+`--existing-accounts`. It checks A's signup, sign-in and profile, closes issued
+sessions and retains at most one account. It never attempts B or creates
+academic fixtures. A successful diagnostic does not establish two-account
+acceptance. Run only the command the owner has authorized.
+
+Successful two-account provisioning ends with exactly:
 
 ```text
 throwaway accounts retained by design: 2, run prefix <prefix>
@@ -110,8 +127,13 @@ exit status; cleanup runs in `finally` even after setup, upload or extraction
 failure. A successful mocked test run is not a hosted acceptance result.
 
 Signup/sign-in/profile failures show only the account label, stage, numeric HTTP
-status, an allowlisted error category and one setting to check. Unknown server
-messages become `unclassified`; raw response bodies are never printed. Signup
+status, an allowlisted error category and one action. The classifier checks
+`error_code` first, then `code`, so a numeric HTTP code cannot hide the Auth
+category. For an unknown HTTP error it reports `other` and
+`parsable error_code: yes` only when the JSON field is a nonempty string after
+trimming. A missing, blank, non-string or unreadable field gives `no`. The
+unknown value and response body are never printed. An unrecognized HTTP 429
+still points to rate limits. Signup
 without a session stops immediately before any academic fixture preparation,
 including for confirmation-required, disabled signup, rate-limit and address
 policy errors. No automatic retry or subsequent account signup follows a blocker.

@@ -21,7 +21,11 @@ function fixture(overrides = {}) {
     verified = [];
   const ctx = {
     prefix: "acceptance-00000000-0000-4000-8000-000000000003",
-    config: { authMode: "provision", authOnly: false },
+    config: {
+      authMode: "provision",
+      authOnly: false,
+      emailDomain: "example.com",
+    },
     users: {},
     authSessions: [],
     provisionedAccounts: [],
@@ -158,43 +162,51 @@ for (const shape of ["raw-user", "wrapped-user"])
 
 for (const [code, status, expectedSetting] of [
   ["signup_disabled", 422, "Allow new users to sign up"],
-  ["email_provider_disabled", 400, "Email provider enabled"],
+  ["email_provider_disabled", 400, "enable the Email provider"],
   ["over_request_rate_limit", 429, "rate limit"],
   ["over_email_send_rate_limit", 429, "email-send rate limit"],
-  ["email_address_invalid", 422, "Email provider address policy"],
-  ["email_address_not_authorized", 403, "Email provider address policy"],
+  ["email_address_invalid", 400, "use an address on a real mail domain"],
+  ["email_address_not_authorized", 403, "email recipient allowlist"],
   ["captcha_failed", 400, "CAPTCHA protection"],
-  ["weak_password", 422, "Password requirements"],
+  ["weak_password", 422, "password policy"],
+  ["validation_failed", 400, "signup email and password requirements"],
+  ["user_already_exists", 422, "Auth users for this run prefix"],
+  ["email_not_confirmed", 400, "Confirm email"],
+  ["invalid_api_key", 401, "dev project's public API key"],
 ])
-  test(`signup rejection ${code} exposes only a fixed account/status/category/check`, async () => {
-    const { ctx, calls, sensitive } = fixture({
-      respond: ({ path, options }) =>
-        path === "/auth/v1/signup"
-          ? response(
-              { code, msg: options.body.email + " " + options.body.password },
-              status,
-            )
-          : undefined,
+  for (const fields of [{ code: status, error_code: code }, { code }])
+    test(`signup rejection ${code} in ${fields.error_code ? "error_code" : "code"} exposes only a fixed account/status/category/check`, async () => {
+      const { ctx, calls, sensitive } = fixture({
+        respond: ({ path, options }) =>
+          path === "/auth/v1/signup"
+            ? response(
+                {
+                  ...fields,
+                  msg: options.body.email + " " + options.body.password,
+                },
+                status,
+              )
+            : undefined,
+      });
+      await assert.rejects(authenticateAccounts(ctx), (error) => {
+        assert.ok(error instanceof AuthFailure);
+        assert.equal(error.account, "A");
+        assert.equal(error.status, status);
+        assert.equal(error.code, code);
+        assert.ok(error.message.includes(expectedSetting));
+        for (const secret of sensitive)
+          assert.equal(
+            error.message.includes(secret),
+            false,
+            "Auth error exposed a secret",
+          );
+        return true;
+      });
+      assert.equal(calls.length, 1);
+      assert.equal(ctx.provisionedAccounts.length, 0);
     });
-    await assert.rejects(authenticateAccounts(ctx), (error) => {
-      assert.ok(error instanceof AuthFailure);
-      assert.equal(error.account, "A");
-      assert.equal(error.status, status);
-      assert.equal(error.code, code);
-      assert.ok(error.message.includes(expectedSetting));
-      for (const secret of sensitive)
-        assert.equal(
-          error.message.includes(secret),
-          false,
-          "Auth error exposed a secret",
-        );
-      return true;
-    });
-    assert.equal(calls.length, 1);
-    assert.equal(ctx.provisionedAccounts.length, 0);
-  });
 
-test("unrecognized error text is never echoed; HTTP429 still gets a rate-limit category", async () => {
+test("unknown HTTP 429 errors keep the rate-limit advice without echoing the code", async () => {
   const { ctx, sensitive } = fixture({
     respond: ({ options }) =>
       response(
@@ -203,7 +215,11 @@ test("unrecognized error text is never echoed; HTTP429 still gets a rate-limit c
       ),
   });
   await assert.rejects(authenticateAccounts(ctx), (error) => {
-    assert.equal(error.code, "rate_limited");
+    assert.equal(error.code, "other");
+    assert.match(
+      error.message,
+      /parsable error_code: no; check the Auth signup\/sign-in rate limit/,
+    );
     for (const secret of sensitive)
       assert.equal(
         error.message.includes(secret),
@@ -212,6 +228,33 @@ test("unrecognized error text is never echoed; HTTP429 still gets a rate-limit c
       );
     return true;
   });
+});
+
+test("specific error_code wins over a conflicting string code", async () => {
+  const { ctx } = fixture({
+    respond: () =>
+      response(
+        { code: "validation_failed", error_code: "email_address_invalid" },
+        400,
+      ),
+  });
+  await assert.rejects(authenticateAccounts(ctx), {
+    code: "email_address_invalid",
+  });
+});
+
+test("password errors use the same allowlist and stop before profile access", async () => {
+  const { ctx, calls } = fixture({
+    respond: ({ path }) =>
+      path.startsWith("/auth/v1/token")
+        ? response({ code: 400, error_code: "email_not_confirmed" }, 400)
+        : undefined,
+  });
+  await assert.rejects(authenticateAccounts(ctx), {
+    stage: "password",
+    code: "email_not_confirmed",
+  });
+  assert.equal(calls.length, 2);
 });
 
 for (const extras of [{ bodyError: true }, {}])

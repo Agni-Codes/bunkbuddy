@@ -3,41 +3,56 @@ import { URLSearchParams } from "node:url";
 import { SafeError } from "./safety.mjs";
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-const checks = Object.freeze({
-  signup_disabled: "Allow new users to sign up",
-  email_provider_disabled: "Email provider enabled",
-  confirmation_required: "Confirm email (dev: off)",
-  email_not_confirmed: "Confirm email (dev: off)",
-  over_request_rate_limit: "Auth signup/sign-in rate limit",
-  over_email_send_rate_limit: "Auth email-send rate limit",
-  rate_limited: "Auth signup/sign-in rate limit",
-  email_address_invalid: "Email provider address policy",
-  email_address_not_authorized: "Email provider address policy",
-  captcha_failed: "CAPTCHA protection",
-  weak_password: "Password requirements",
-  invalid_credentials: "Existing-account password provisioning",
-  user_banned: "Test-account access restriction",
-  malformed_response: "Auth endpoint configuration",
-  account_identity_mismatch: "Auth endpoint configuration",
-  profile_missing: "Auth profile-creation trigger",
-  profile_unavailable: "Profile read permissions",
-  42501: "Profile read permissions",
-  transport_error: "Supabase endpoint connectivity",
-  unclassified: "Dev project Auth configuration",
+const providerActions = Object.freeze({
+  signup_disabled: "enable Allow new users to sign up",
+  confirmation_required: "check Confirm email (dev: off)",
+  email_provider_disabled: "enable the Email provider",
+  email_not_confirmed: "check Confirm email (dev: off)",
+  over_request_rate_limit: "check the Auth signup/sign-in rate limit",
+  over_email_send_rate_limit: "check the Auth email-send rate limit",
+  rate_limited: "check the Auth signup/sign-in rate limit",
+  email_address_invalid: "use an address on a real mail domain",
+  email_address_not_authorized: "check the email recipient allowlist",
+  captcha_failed: "check CAPTCHA protection",
+  weak_password: "check the password policy",
+  validation_failed: "check the signup email and password requirements",
+  user_already_exists: "check Auth users for this run prefix",
+  invalid_api_key: "check the dev project's public API key",
+  invalid_credentials: "check existing-account password provisioning",
+  user_banned: "check test-account access restrictions",
+  42501: "check profile read permissions",
+});
+const actions = Object.freeze({
+  ...providerActions,
+  malformed_response: "check Auth endpoint configuration",
+  account_identity_mismatch: "check Auth endpoint configuration",
+  profile_missing: "check the profile-creation trigger",
+  transport_error: "check Supabase endpoint connectivity",
+  other: "check dev project Auth configuration",
 });
 
 /** Messages contain only fixed labels, numeric status and allowlisted categories. */
 export class AuthFailure extends SafeError {
-  constructor(label, stage, status, code) {
+  constructor(label, stage, status, code, hasErrorCode = false) {
     const safeLabel = label === "B" ? "B" : "A";
     const safeStage = ["signup", "password", "profile"].includes(stage)
       ? stage
       : "password";
-    const safeCode = Object.hasOwn(checks, code) ? code : "unclassified";
+    const safeCode =
+      typeof code === "string" && Object.hasOwn(actions, code) ? code : "other";
     const safeStatus =
       Number.isInteger(status) && status >= 100 && status <= 599 ? status : 0;
+    const detail =
+      safeCode === "other"
+        ? `; parsable error_code: ${hasErrorCode ? "yes" : "no"}`
+        : "";
+    let action = actions[safeCode];
+    if (safeCode === "other") {
+      if (safeStatus === 429) action = actions.rate_limited;
+      else if (safeStage === "profile") action = actions[42501];
+    }
     super(
-      `Account ${safeLabel} ${safeStage}: HTTP ${safeStatus}; code ${safeCode}; check ${checks[safeCode]}.`,
+      `Account ${safeLabel} ${safeStage}: HTTP ${safeStatus}; code ${safeCode}${detail}; ${action}.`,
     );
     this.account = safeLabel;
     this.stage = safeStage;
@@ -61,11 +76,21 @@ function session(data) {
     : null;
 }
 
-function errorCode(result, fallback) {
-  const code = result.data?.code ?? result.data?.error_code;
-  if (typeof code === "string" && Object.hasOwn(checks, code)) return code;
-  if (result.status === 429) return "rate_limited";
-  return fallback;
+function responseFailure(label, stage, result, successFallback) {
+  // The numeric HTTP code can coexist with a more specific Auth error_code.
+  const data = result.bodyError ? null : result.data;
+  const field = data?.error_code;
+  const code = [field, data?.code].find(
+    (value) =>
+      typeof value === "string" && Object.hasOwn(providerActions, value),
+  );
+  return new AuthFailure(
+    label,
+    stage,
+    result.status,
+    code ?? (result.ok ? successFallback : "other"),
+    typeof field === "string" && field.trim().length > 0,
+  );
 }
 
 function rememberSession(ctx, label, data) {
@@ -105,17 +130,11 @@ async function provision(ctx, label, credentials) {
     ctx.provisioningUncertain = true;
   const signedUp = session(result.data);
   if (!result.ok || result.bodyError || !signedUp) {
-    const fallback =
-      result.ok && id && !result.bodyError
-        ? "confirmation_required"
-        : result.ok || result.bodyError
-          ? "malformed_response"
-          : "unclassified";
-    throw new AuthFailure(
+    throw responseFailure(
       label,
       "signup",
-      result.status,
-      errorCode(result, fallback),
+      result,
+      id && !result.bodyError ? "confirmation_required" : "malformed_response",
     );
   }
   return signedUp;
@@ -136,12 +155,7 @@ async function signIn(ctx, label, credentials, expectedId) {
   rememberSession(ctx, label, result.data);
   const signedIn = session(result.data);
   if (!result.ok || result.bodyError || !signedIn)
-    throw new AuthFailure(
-      label,
-      "password",
-      result.status,
-      errorCode(result, result.ok ? "malformed_response" : "unclassified"),
-    );
+    throw responseFailure(label, "password", result, "malformed_response");
   if (
     (expectedId && signedIn.id !== expectedId) ||
     Object.entries(ctx.users).some(
@@ -177,12 +191,7 @@ async function ownProfile(ctx, label) {
     result.data.length === 1 &&
     result.data[0]?.id === id;
   if (!valid)
-    throw new AuthFailure(
-      label,
-      "profile",
-      result.status,
-      errorCode(result, result.ok ? "profile_missing" : "profile_unavailable"),
-    );
+    throw responseFailure(label, "profile", result, "profile_missing");
 }
 
 /** No environment/file access. Credentials exist only during this call and redaction. */
@@ -205,11 +214,11 @@ export async function authenticateAccounts(ctx) {
   ctx.authSessions ??= [];
   ctx.provisionedAccounts ??= [];
   ctx.provisioningUncertain ??= false;
-  for (const label of ["A", "B"]) {
+  for (const label of ctx.config.accountAOnly ? ["A"] : ["A", "B"]) {
     const credentials =
       mode === "provision"
         ? {
-            email: `${ctx.prefix}-${label.toLowerCase()}@example.com`,
+            email: `${ctx.prefix}-${label.toLowerCase()}@${ctx.config.emailDomain}`,
             password: "aA1!" + randomBytes(32).toString("base64url"),
           }
         : {
@@ -226,6 +235,6 @@ export async function authenticateAccounts(ctx) {
       `PASS | Auth account ${label} | Password sign-in and own profile read verified.`,
     );
   }
-  if (ctx.users.A.id === ctx.users.B.id)
+  if (!ctx.config.accountAOnly && ctx.users.A.id === ctx.users.B.id)
     throw new SafeError("Acceptance accounts must be different users.");
 }

@@ -21,6 +21,7 @@ export function parseArgs(argv) {
     if (seen.has(flag)) throw new SafeError("Duplicate acceptance option.");
     seen.add(flag);
     if (flag === "--auth-only") options.authOnly = true;
+    else if (flag === "--account-a-only") options.accountAOnly = true;
     else if (flag === "--existing-accounts") options.existingAccounts = true;
     else if (flag === "--web-env") {
       const path = argv[++index];
@@ -55,7 +56,7 @@ export async function loadConfig(
           "TEST_USER_B_EMAIL",
           "TEST_USER_B_PASSWORD",
         ]
-      : []),
+      : ["ACCEPTANCE_EMAIL_DOMAIN"]),
   ];
   const values = Object.fromEntries(
     names

@@ -1,6 +1,7 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { runAcceptance } from "./run.mjs";
+import { parseArgs } from "./config.mjs";
 import { SafeError } from "./safety.mjs";
 const { Response } = globalThis;
 
@@ -201,6 +202,101 @@ for (const [name, response, expectedCount, expectedCode] of [
       ),
     );
     assert.ok(!output.join("\n").includes("untrusted raw detail"));
+    noSecrets(output, state);
+  });
+
+test("account A diagnostic stops after one successful signup and closes both sessions", async () => {
+  const { state, fetchImpl } = backend();
+  const output = [];
+  const result = await runAcceptance(
+    environment({ ACCEPTANCE_EMAIL_DOMAIN: "Mail.example.test" }),
+    {
+      ...parseArgs(["--auth-only", "--account-a-only"]),
+      fetchImpl,
+      write: (line) => output.push(line),
+      coverageSteps: noFixtureSteps(),
+    },
+  );
+  assert.equal(result.pass, true);
+  assert.equal(result.retainedAccounts, 1);
+  assert.equal(state.signup, 1);
+  assert.ok(
+    state.credentials[0].email === result.prefix + "-a@mail.example.test",
+  );
+  assert.deepEqual(
+    state.calls.map((call) => call.path),
+    [
+      "/auth/v1/signup",
+      "/auth/v1/token",
+      "/rest/v1/profiles",
+      "/auth/v1/logout",
+      "/auth/v1/logout",
+    ],
+  );
+  assert.equal(new Set(state.closed).size, 2);
+  assert.ok(!output.join("\n").includes("mail.example.test"));
+  noSecrets(output, state);
+});
+
+test("the one-signup limit cannot be used to bypass two-account acceptance", async () => {
+  const fetchImpl = mock.fn();
+  for (const args of [
+    ["--account-a-only"],
+    ["--auth-only", "--existing-accounts", "--account-a-only"],
+  ]) {
+    await assert.rejects(
+      runAcceptance(
+        environment({ ACCEPTANCE_API_URL: "http://localhost:3001" }),
+        { ...parseArgs(args), fetchImpl },
+      ),
+      /requires --auth-only with provisioning/,
+    );
+  }
+  assert.equal(fetchImpl.mock.callCount(), 0);
+});
+
+for (const [name, field, parsable] of [
+  ["unrecognized string", "private-provider-diagnostic", "yes"],
+  ["prototype key", "__proto__", "yes"],
+  ["internal category", "transport_error", "yes"],
+  ["missing field", undefined, "no"],
+  ["empty string", "  ", "no"],
+  ["number", 400, "no"],
+  ["array", ["weak_password"], "no"],
+  ["object", { code: "signup_disabled" }, "no"],
+  ["invalid JSON", null, "no"],
+])
+  test(`unknown signup error with ${name} only reveals parsability`, async () => {
+    const { state, fetchImpl } = backend({
+      signup: () =>
+        new Response(
+          field === null
+            ? "{private-provider-diagnostic"
+            : JSON.stringify({
+                code: 400,
+                error_code: field,
+                message: "private-provider-diagnostic",
+              }),
+          { status: 400, headers: { "Content-Type": "application/json" } },
+        ),
+    });
+    const output = [];
+    const result = await runAcceptance(environment(), {
+      ...parseArgs(["--auth-only", "--account-a-only"]),
+      fetchImpl,
+      write: (line) => output.push(line),
+      coverageSteps: noFixtureSteps(),
+    });
+    assert.equal(result.pass, false);
+    assert.equal(state.calls.length, 1);
+    assert.equal(state.signup, 1);
+    assert.deepEqual(
+      output.filter((line) => line.startsWith("FAIL | ")),
+      [
+        `FAIL | Acceptance setup or fixture preparation | Account A signup: HTTP 400; code other; parsable error_code: ${parsable}; check dev project Auth configuration.`,
+      ],
+    );
+    assert.ok(!output.join("\n").includes("private-provider-diagnostic"));
     noSecrets(output, state);
   });
 

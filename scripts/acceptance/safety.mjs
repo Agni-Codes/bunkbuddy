@@ -41,12 +41,34 @@ export function assertDevelopment(env) {
     );
 }
 
+function mailDomain(domain = "example.com") {
+  // Leave room in the 254-character address for acceptance-<UUID>-a@.
+  if (typeof domain === "string" && domain.length <= 204) {
+    const labels = domain.split(".");
+    if (
+      labels.length >= 2 &&
+      /^[a-z]/i.test(labels.at(-1)) &&
+      labels.every((label) =>
+        /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label),
+      )
+    )
+      return domain.toLowerCase();
+  }
+  throw new SafeError(
+    "Invalid ACCEPTANCE_EMAIL_DOMAIN. Use a bare mail domain.",
+  );
+}
+
 /** Pure validation. Never reads files, starts authentication, or emits configuration. */
 export function readConfig(
   env,
-  { existingAccounts = false, authOnly = false } = {},
+  { existingAccounts = false, authOnly = false, accountAOnly = false } = {},
 ) {
   assertDevelopment(env);
+  if (accountAOnly && (!authOnly || existingAccounts))
+    throw new SafeError(
+      "--account-a-only requires --auth-only with provisioning.",
+    );
   const allowedProjectRef = required(env, "ACCEPTANCE_ALLOWED_PROJECT_REF");
   if (!/^[a-z0-9]{20}$/.test(allowedProjectRef))
     throw new SafeError("Invalid allowed project reference.");
@@ -84,7 +106,7 @@ export function readConfig(
     if (role !== "anon")
       throw new SafeError("Use only an anon or publishable API key.");
   }
-  let existing = {};
+  let accountOptions;
   if (existingAccounts) {
     const emailA = required(env, "TEST_USER_A_EMAIL");
     const emailB = required(env, "TEST_USER_B_EMAIL");
@@ -96,12 +118,14 @@ export function readConfig(
       throw new SafeError(
         "Two distinct test-account email addresses are required.",
       );
-    existing = {
+    accountOptions = {
       emailA,
       emailB,
       passwordA: required(env, "TEST_USER_A_PASSWORD"),
       passwordB: required(env, "TEST_USER_B_PASSWORD"),
     };
+  } else {
+    accountOptions = { emailDomain: mailDomain(env.ACCEPTANCE_EMAIL_DOMAIN) };
   }
   return Object.freeze({
     supabaseUrl: supabase.origin,
@@ -110,7 +134,8 @@ export function readConfig(
     anonKey,
     authMode: existingAccounts ? "existing" : "provision",
     authOnly,
-    ...existing,
+    accountAOnly,
+    ...accountOptions,
   });
 }
 

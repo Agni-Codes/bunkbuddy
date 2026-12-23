@@ -31,6 +31,7 @@ export async function runAcceptance(
     write = (line) => process.stdout.write(line + "\n"),
     coverageSteps = {},
     authOnly = false,
+    accountAOnly = false,
     existingAccounts = false,
     webEnvPath,
     readText,
@@ -39,7 +40,7 @@ export async function runAcceptance(
   // Configuration and fixture validation happen before the first network request.
   const config = await loadConfig(
     env,
-    { authOnly, existingAccounts, webEnvPath },
+    { authOnly, accountAOnly, existingAccounts, webEnvPath },
     { readText },
   );
   const steps = {
@@ -601,17 +602,18 @@ export async function runAcceptance(
       ctx.prefix +
       " | " +
       config.authMode +
-      (config.authOnly ? " | auth-only" : ""),
+      (config.authOnly ? " | auth-only" : "") +
+      (config.accountAOnly ? " | account A only" : ""),
   );
   try {
     await authenticateAccounts(ctx);
-    ctx.assert(
-      users.A.id !== users.B.id,
-      "Acceptance accounts must be different users.",
-    );
-    ctx.uidA = users.A.id;
-    ctx.uidB = users.B.id;
     if (!config.authOnly) {
+      ctx.assert(
+        users.A.id !== users.B.id,
+        "Acceptance accounts must be different users.",
+      );
+      ctx.uidA = users.A.id;
+      ctx.uidB = users.B.id;
       for (const [name, options] of [
         ["no token", { user: null }],
         [
