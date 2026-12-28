@@ -7,6 +7,7 @@ import {
   useNavigate,
 } from "react-router-dom";
 import { useAccount } from "./timetable/AccountContext";
+import { supabaseKeyError } from "./lib/supabase-key";
 import { demoSubjects } from "./demo";
 import {
   defaultPreferences,
@@ -124,10 +125,7 @@ function Settings({
       {user ? (
         <section className="panel settings-panel account-summary">
           <h2>Your account</h2>
-          <p>
-            Signed in as {user.email}. Private timetable, calendar and rule
-            settings use this account.
-          </p>
+          <p>Signed in as {user.email}.</p>
         </section>
       ) : (
         <AccountGate destination="/settings" />
@@ -821,6 +819,16 @@ function SharedWorkspace() {
 }
 
 export function App() {
+  const error = supabaseKeyError(import.meta.env.VITE_SUPABASE_ANON_KEY);
+  if (error)
+    return (
+      <main className="main-content">
+        <section className="panel settings-heading" role="alert">
+          <h1>Account configuration error</h1>
+          <p>{error}</p>
+        </section>
+      </main>
+    );
   if (
     !import.meta.env.VITE_SUPABASE_URL ||
     !import.meta.env.VITE_SUPABASE_ANON_KEY

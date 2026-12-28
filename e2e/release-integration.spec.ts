@@ -74,6 +74,9 @@ test("one M3 shell owns real timetable, calendar, settings and sign-out across r
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.locator(".demo-notice")).toHaveCount(0);
   await nav.getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(page.locator(".account-summary p")).toHaveText(
+    /^Signed in as [^ ]+\.$/,
+  );
   await expect(page.getByLabel("Editable rules (JSON)")).toHaveCount(0);
   await expect(page.getByLabel("Theme", { exact: true })).toHaveValue("dark");
   await page.screenshot({
@@ -299,6 +302,12 @@ test("email sign-in requests preserve each private route as the PKCE redirect", 
 }) => {
   for (const path of ["/settings", "/timetable", "/calendar"]) {
     await page.goto(backend.url + path);
+    const panel = page.locator(".account-panel");
+    await expect(
+      panel.getByRole("heading", { name: "Sign in to BunkBuddy", exact: true }),
+    ).toBeVisible();
+    await expect(panel).toContainText("Access your private workspace");
+    await expect(panel).not.toContainText(/timetable|manage sections/i);
     let redirect = "";
     await page.route("**/auth/v1/otp?**", (route) => {
       redirect =

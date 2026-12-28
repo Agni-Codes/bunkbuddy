@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Check out text files with LF line endings on Windows so fresh checkouts pass Prettier.
+
+- Block server-only Supabase keys before Vite serves or builds the web app and show a safe startup error if the client encounters one.
+
+- Use the same account and sign-in wording across Calendar, Settings and Timetable.
+
 - Improve Stage 3 dev acceptance with safe Auth error diagnostics, an owner-selected mail domain and an optional single-account signup check. Full acceptance still requires two distinct users.
 
 - Change the Lighthouse FID gate from worst-of-3 to median-of-5, retaining the 100 ms threshold after first-attempt outliers of 150 ms (#19) and 153 ms (#25) passed on rerun. Use median-run performance/accessibility, median LCP and pessimistic CLS with unchanged numeric budgets; add no warm-up or total-blocking-time assertion.
