@@ -191,6 +191,7 @@ function backend(behavior = {}) {
       }
       if (
         (behavior.deletedObjectStillDownloads ||
+          state.deletedObjectReads <= behavior.ownerCachedReads ||
           (behavior.deletedObjectReappears && state.deletedObjectReads > 1)) &&
         auth === "Bearer synthetic-token-a" &&
         state.source.status === "deleted"
@@ -520,6 +521,62 @@ for (const action of ["keep", "delete"])
     },
   );
 
+for (const seconds of [40, 70])
+  test(
+    "M7 completes cleanup once without a manual failure after " +
+      seconds +
+      "s of owner caching",
+    async () => {
+      let now = 0;
+      const { result, output, state } = await securityScenario(
+        { ownerCachedReads: seconds / 10 },
+        {
+          async runM7(ctx) {
+            await ctx.check(comparisonName, async () => {});
+          },
+        },
+        {
+          m7: true,
+          deletionClock: {
+            now: () => now,
+            wait: async (ms) => {
+              now += ms;
+            },
+          },
+        },
+      );
+      assert.equal(result.status, "PASS");
+      assert.equal(result.manualRequired, false);
+      assert.equal(now, seconds * 1000);
+      assert.equal(state.deletedObjectReads, seconds / 10 + 1);
+      assert.equal(
+        output.filter((line) => line.startsWith("Storage | Account B")).length,
+        state.deletedObjectReads,
+      );
+      assert.equal(
+        output.filter((line) => line.startsWith("PASS | Storage cleanup"))
+          .length,
+        1,
+      );
+      assert.equal(
+        output.filter((line) => line.startsWith("WARN |")).length,
+        seconds > 60 ? 1 : 0,
+      );
+      assert.ok(
+        output.some(
+          (line) => line.includes("CSV API") && line.includes("+0s | HTTP 409"),
+        ),
+      );
+      assert.ok(
+        output.some((line) =>
+          line.includes("Dashboard > Storage > academic-sources"),
+        ),
+      );
+      assert.ok(!output.includes("MANUAL CLEANUP REQUIRED"));
+      assert.equal(state.cleanup, true);
+    },
+  );
+
 for (const behavior of ["deletedObjectStillDownloads", "retiredApiReadable"])
   test(
     "M7 counts one failure and preserves the cleanup identity for " + behavior,
@@ -543,15 +600,15 @@ for (const behavior of ["deletedObjectStillDownloads", "retiredApiReadable"])
         },
       );
       const api = behavior === "retiredApiReadable";
-      assert.equal(state.deletedObjectReads, api ? 1 : 4);
+      assert.equal(state.deletedObjectReads, api ? 1 : 10);
       assert.equal(
         output.filter((line) =>
           line.startsWith("Storage | Account A | CSV API"),
         ).length,
-        api ? 4 : 0,
+        1,
       );
       assert.equal(state.cleanup, true);
-      assert.equal(now, 60000);
+      assert.equal(now, api ? 0 : 90_000);
       assert.equal(result.manualRequired, true);
       assert.equal(result.status, "FAIL");
       assert.equal(result.results.filter((r) => !r.pass).length, 1);
@@ -561,7 +618,13 @@ for (const behavior of ["deletedObjectStillDownloads", "retiredApiReadable"])
       );
       assert.ok(
         output.some(
-          (line) => line.includes("Account A") && line.includes("(persistent)"),
+          (line) =>
+            line.includes("Account A") &&
+            line.includes(
+              api
+                ? "retired CSV still readable through the API"
+                : "(persistent)",
+            ),
         ),
       );
       assert.ok(
@@ -569,7 +632,7 @@ for (const behavior of ["deletedObjectStillDownloads", "retiredApiReadable"])
       );
       assert.equal(
         output.filter((line) => line.startsWith("Storage | Account B")).length,
-        1,
+        api ? 1 : 10,
       );
       assert.equal(
         output.filter((line) => line.includes(state.source.object_key)).length,
@@ -604,13 +667,13 @@ test("M7 counts two exposed accounts once each with one cleanup entry even when 
   assert.match(failed[0], /Account A .*persistent/);
   assert.match(
     failed[1],
-    /Account B .*SERVED UNTIL 5s .*CRITICAL: another account could read it/,
+    /Account B .*CRITICAL: another account could read it/,
   );
   assert.equal(result.status, "FAIL");
   assert.ok(output.at(-1).includes("2 failures;"));
   assert.equal(
     output.filter((line) => line.startsWith("Storage | Account B")).length,
-    4,
+    10,
   );
   assert.ok(
     output.some((line) =>

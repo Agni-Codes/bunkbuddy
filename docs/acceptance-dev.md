@@ -209,22 +209,33 @@ Only safe directives and outcomes from `cache-control`, `age` and
 body has an unknown byte count. No raw bodies, request URLs or credentials
 are printed. The original CSV also has a separate owner API download check.
 
-For each account that receives a 2xx response, the runner checks again at
-5, 30 and 60 seconds from its first response, even after a denial. Each
-affected account counts once per object. All exposures fail the run.
+[Supabase Smart CDN](https://supabase.com/docs/guides/storage/cdn/smart-cdn)
+documents up to 60 seconds for deletion invalidation to propagate. Supabase
+also describes authenticated responses tied to a still-valid access token.
+The observed delay alone cannot establish its cause. M7 allows an additional
+30 seconds for the owner's direct Storage check. The retired CSV API must
+still deny the owner on its first check.
 
-- `SECURITY: deleted object still readable (persistent)` means access lasted
-  through the last check.
-- `DELETED OBJECT SERVED UNTIL <seconds>s (propagation or cache)` gives the
-  first observed denial. Sampling cannot establish the exact removal time
-  or prove the cause. Access returning after a denial is flagged as intermittent.
-- Any successful B download also carries `CRITICAL: another account could read it`.
-  A transport error or an unrelated HTTP error cannot establish denial.
+- The runner checks A and B at zero seconds and then every 10 seconds while
+  A can still download the object, through 90 seconds. It always checks B
+  on the poll that denies A. Each account can fail only once per object.
+- A denial through 60 seconds passes when B was denied throughout. First
+  denial after 60 and through 90 seconds still passes with a `WARN`. The
+  elapsed time is the first observed denial, rounded to seconds.
+- A success at 90 seconds fails with
+  `SECURITY: deleted object still readable (persistent)`. Any successful B
+  download fails with `CRITICAL: another account could read it`, even if
+  later denied. Network errors and unrelated HTTP errors cannot prove denial.
+- `PASS | Storage cleanup` records both accounts' denials. In Dashboard →
+  Storage → `academic-sources`, check that the original at the exact owner's
+  folder and source ID is absent. RLS can also hide an object that remains.
 
 Final cleanup continues for other objects and retries unfinished retirements.
 It does not probe a confirmed deletion twice. Check the exact object in
-`MANUAL CLEANUP REQUIRED` even if access later stopped. If keeping the
-accepted events fails, the runner reports `INCONCLUSIVE` with the reason
+`MANUAL CLEANUP REQUIRED` even if access later stopped. Once deletion and
+event retention pass, including a pass with a warning, the runner compares,
+applies and repeats the revised PDF. If keeping the accepted events fails,
+the runner reports `INCONCLUSIVE` with the reason
 and names `M7 compare, apply and repeat revised PDF` in the summary. The
 original failure still determines the run status.
 

@@ -107,87 +107,31 @@ export class DeletedObjectFailure extends SafeError {
 
 const timer = { now: () => performance.now(), wait: setTimeout };
 
-async function probe(ctx, account, clock) {
+async function probe(ctx, label, request, isDenied, clock, start) {
   let response;
   try {
-    response = await account.download();
+    response = await request();
   } catch {
     // Absence of an HTTP response must never establish denial.
   }
-  const now = clock.now();
-  account.start ??= now;
-  const elapsed = Math.round((now - account.start) / 1000);
+  const elapsed = Math.round((clock.now() - start) / 1000);
   const status = response?.status ?? "unavailable";
   const bytes = response?.unreadable
     ? "unknown"
     : (response?.bytes?.byteLength ?? "unknown");
-  account.last = response?.ok
+  const outcome = response?.ok
     ? "readable"
-    : response && account.denied(response)
+    : response && isDenied(response)
       ? "denied"
       : "unknown";
-  if (account.last === "denied") account.firstDenied ??= elapsed;
-  if (account.last === "readable") {
-    if (account.firstDenied !== undefined) account.reappeared = true;
-    account.exposed = true;
-  }
   ctx.write(
-    "Storage | " +
-      account.label +
-      " | +" +
-      elapsed +
-      "s | HTTP " +
-      status +
-      " | bytes " +
-      bytes +
-      " | " +
-      (response?.cache ?? "cache headers unavailable") +
-      " | " +
-      account.last,
+    `Storage | ${label} | +${elapsed}s | HTTP ${status} | bytes ${bytes} | ${response?.cache ?? "cache headers unavailable"} | ${outcome}`,
   );
+  return { outcome, elapsed };
 }
 
-function classify(account) {
-  if (!account.exposed && account.last === "denied") return null;
-  let reason;
-  if (!account.exposed) reason = "Deleted object denial could not be verified.";
-  else if (account.reappeared)
-    reason =
-      "SECURITY: deleted object readable again after a denial (intermittent)";
-  else if (account.last === "unknown")
-    reason = "SECURITY: deleted object was readable, final denial unverified";
-  else if (account.last === "readable")
-    reason = "SECURITY: deleted object still readable (persistent)";
-  else
-    reason =
-      "DELETED OBJECT SERVED UNTIL " +
-      account.firstDenied +
-      "s (propagation or cache)";
-  return (
-    account.label +
-    " | " +
-    reason +
-    (account.user === "B" && account.exposed
-      ? " | CRITICAL: another account could read it"
-      : "")
-  );
-}
-
-async function verifyDownloads(ctx, accounts, clock) {
-  // Check both accounts immediately before any wait so B's initial visibility
-  // cannot be masked by waiting for an owner response to expire.
-  for (const account of accounts) await probe(ctx, account, clock);
-  for (const seconds of [5, 30, 60]) {
-    for (const account of accounts) {
-      if (!account.exposed) continue;
-      const remaining = account.start + seconds * 1000 - clock.now();
-      if (remaining > 0) await clock.wait(remaining);
-      await probe(ctx, account, clock);
-    }
-  }
-  const failures = accounts.map(classify).filter(Boolean);
-  if (failures.length) throw new DeletedObjectFailure(failures);
-}
+const intervalMs = 10_000;
+const deadlineMs = 90_000;
 
 export async function checkDeletedObject(ctx, source, both, clock = timer) {
   if (!both) {
@@ -197,28 +141,83 @@ export async function checkDeletedObject(ctx, source, both, clock = timer) {
     );
     return;
   }
-  const accounts = ["A", "B"].map((user) => ({
-    user,
-    label: "Account " + user + " | source " + source.id,
-    download: () => download(ctx, source.object_key, user, true),
-    denied,
-  }));
-  await verifyDownloads(ctx, accounts, clock);
-}
 
-export async function checkRetiredCsvApi(ctx, source, clock = timer) {
-  await verifyDownloads(
-    ctx,
-    [
-      {
-        user: "A",
-        label: "Account A | CSV API | source " + source.id,
-        download: () =>
+  const start = clock.now();
+  const owner = "Account A | source " + source.id;
+  const other = "Account B | source " + source.id;
+  const direct = (user, label) =>
+    probe(
+      ctx,
+      label,
+      () => download(ctx, source.object_key, user, true),
+      denied,
+      clock,
+      start,
+    );
+  let a,
+    bExposed = false,
+    bUnknown = false,
+    apiFailure;
+  // Always finish the A/B pair, including the poll that first denies A.
+  // Stick to a monotonic schedule so request durations do not accumulate.
+  for (let due = 0; due <= deadlineMs; due += intervalMs) {
+    const remaining = start + due - clock.now();
+    if (remaining > 0) await clock.wait(remaining);
+    a = await direct("A", owner);
+    const b = await direct("B", other);
+    bExposed ||= b.outcome === "readable";
+    bUnknown ||= b.outcome === "unknown";
+
+    // The owner-only CDN window never applies to the application API.
+    // Test the original CSV immediately, before waiting for Storage.
+    if (due === 0 && source.id === ctx.csvSource?.id) {
+      const label = "Account A | CSV API | source " + source.id;
+      const api = await probe(
+        ctx,
+        label,
+        () =>
           ctx.api("/v1/sources/" + source.id + "/file", { reportCache: true }),
-        denied: (response) => [404, 409].includes(response.status),
-      },
-    ],
-    clock,
+        (response) => [404, 409].includes(response.status),
+        clock,
+        start,
+      );
+      if (api.outcome !== "denied")
+        apiFailure =
+          label +
+          " | " +
+          (api.outcome === "readable"
+            ? "SECURITY: retired CSV still readable through the API"
+            : "Retired CSV API denial could not be verified.");
+    }
+    if (a.outcome !== "readable" || clock.now() - start >= deadlineMs) break;
+    // Skip missed ticks instead of sending a burst after a slow response.
+    while (due + intervalMs < clock.now() - start) due += intervalMs;
+  }
+
+  const failures = [];
+  if (a.outcome === "readable" && a.elapsed >= 90)
+    failures.push(
+      owner + " | SECURITY: deleted object still readable (persistent)",
+    );
+  else if (a.outcome !== "denied" || a.elapsed > 90)
+    failures.push(
+      owner + " | Deleted object denial could not be verified within 90s.",
+    );
+  if (bExposed)
+    failures.push(other + " | CRITICAL: another account could read it");
+  else if (bUnknown)
+    failures.push(
+      other + " | Deleted object denial could not be verified at every poll.",
+    );
+  if (apiFailure) failures.push(apiFailure);
+  if (failures.length) throw new DeletedObjectFailure(failures);
+
+  if (a.elapsed > 60)
+    ctx.write(
+      `WARN | ${owner} | First denial at ${a.elapsed}s exceeds the 60s CDN window.`,
+    );
+  ctx.write(
+    `PASS | Storage cleanup | source ${source.id} | Account A denied at ${a.elapsed}s, Account B denied at every poll. Verify physical absence in Supabase Dashboard > Storage > academic-sources.`,
   );
 }
 

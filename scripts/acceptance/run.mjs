@@ -11,7 +11,6 @@ import {
   DeletedObjectFailure,
   checkDeletedObject,
   checkLiveObject,
-  checkRetiredCsvApi,
   confirmEventScope,
   denied,
   uploadFile,
@@ -710,23 +709,8 @@ export async function runAcceptance(
         async () => {
           ctx.assert(ctx.csvSource, "CSV upload prerequisite failed.");
           await ctx.cleanupSource(ctx.csvSource.id);
-          if (m7) {
-            const source = ctx.csvSource;
-            const receipt = ctx.security.reserve({
-              kind: "storage",
-              bucket: "academic-sources",
-              path: source.object_key,
-              sourceId: source.id,
-              operation: "DOWNLOAD",
-            });
-            ctx.security.manual(
-              receipt,
-              "Check the retired CSV after the API download verification failed.",
-            );
-            await checkRetiredCsvApi(ctx, source, deletionClock);
-            ctx.security.denied(receipt);
-            return;
-          }
+          // M7 checks the API alongside the initial direct Storage probes.
+          if (m7) return;
           const result = await ctx.api(
             "/v1/sources/" + ctx.csvSource.id + "/file",
           );

@@ -220,89 +220,104 @@ async function failedProbes(probes) {
   return failures;
 }
 
-for (const account of ["A", "B"]) {
-  for (const [title, retries, classification] of [
-    [
-      "persistent",
-      [200, 200, 200],
-      "SECURITY: deleted object still readable (persistent)",
-    ],
-    [
-      "transient at 5s",
-      [403, 403, 403],
-      "DELETED OBJECT SERVED UNTIL 5s (propagation or cache)",
-    ],
-    [
-      "transient at 30s",
-      [200, 404, 404],
-      "DELETED OBJECT SERVED UNTIL 30s (propagation or cache)",
-    ],
-    [
-      "transient at 60s",
-      [200, 200, 403],
-      "DELETED OBJECT SERVED UNTIL 60s (propagation or cache)",
-    ],
-    [
-      "intermittent",
-      [404, 200, 403],
-      "SECURITY: deleted object readable again after a denial (intermittent)",
-    ],
-    [
-      "incomplete evidence",
-      [500, 429, "transport"],
-      "SECURITY: deleted object was readable, final denial unverified",
-    ],
-  ])
-    test("deleted file, account " + account + " " + title, async () => {
-      const probes = mockDownloads({
-        A: [403],
-        B: [404],
-        [account]: [200, ...retries],
-      });
-      const failures = await failedProbes(probes);
-      assert.deepEqual(failures, [
-        "Account " +
-          account +
-          " | source source | " +
-          classification +
-          (account === "B" ? " | CRITICAL: another account could read it" : ""),
-      ]);
-      assert.deepEqual(probes.calls, [
-        ["A", 0],
-        ["B", 0],
-        [account, 5000],
-        [account, 30000],
-        [account, 60000],
-      ]);
-      assert.deepEqual(probes.waits, [5000, 25000, 30000]);
-      assert.equal(probes.ctx.output.length, 5);
-      assert.ok(probes.ctx.output[0].includes("Account A"));
-      assert.ok(probes.ctx.output[1].includes("Account B"));
-      assert.ok(
-        probes.ctx.output[account === "A" ? 0 : 1].includes(
-          "HTTP 200 | bytes 3",
-        ),
-      );
-    });
+function pairedCalls(seconds) {
+  return Array.from({ length: seconds / 10 + 1 }, (_, i) => [
+    ["A", i * 10_000],
+    ["B", i * 10_000],
+  ]).flat();
 }
+
+for (const seconds of [0, 10, 40, 60, 70, 90]) {
+  test(
+    "owner denied at " + seconds + "s passes with a warning only above 60s",
+    async () => {
+      const polls = seconds / 10;
+      const probes = mockDownloads({
+        A: [...Array(polls).fill(200), 404],
+        B: Array(polls + 1).fill(403),
+      });
+      await checkDeletedObject(probes.ctx, source, true, probes.clock);
+      assert.equal(probes.overlapped(), false);
+      assert.deepEqual(probes.calls, pairedCalls(seconds));
+      assert.deepEqual(probes.waits, Array(polls).fill(10_000));
+      assert.deepEqual(probes.ctx.failures, []);
+      const output = probes.ctx.output;
+      assert.equal(
+        output.filter((line) => line.startsWith("WARN |")).length,
+        seconds > 60 ? 1 : 0,
+      );
+      assert.ok(output.at(-1).startsWith("PASS | Storage cleanup"));
+      assert.ok(
+        output
+          .at(-1)
+          .includes(
+            `Account A denied at ${seconds}s, Account B denied at every poll`,
+          ),
+      );
+      assert.match(output.at(-1), /Dashboard > Storage > academic-sources/);
+    },
+  );
+}
+
+for (const exposure of [0, 2, 4]) {
+  test(
+    "B access is critical at poll " +
+      exposure +
+      " even when A is subsequently denied",
+    async () => {
+      const B = Array(5).fill(403);
+      B[exposure] = 200;
+      const probes = mockDownloads({ A: [200, 200, 200, 200, 404], B });
+      assert.deepEqual(await failedProbes(probes), [
+        "Account B | source source | CRITICAL: another account could read it",
+      ]);
+      assert.deepEqual(probes.calls, pairedCalls(40));
+      assert.ok(!probes.ctx.output.some((line) => line.startsWith("PASS")));
+    },
+  );
+}
+
+test("A still readable at 90s fails once after ten paired checks", async () => {
+  const probes = mockDownloads({
+    A: Array(10).fill(200),
+    B: Array(10).fill(404),
+  });
+  assert.deepEqual(await failedProbes(probes), [
+    "Account A | source source | SECURITY: deleted object still readable (persistent)",
+  ]);
+  assert.deepEqual(probes.calls, pairedCalls(90));
+  assert.deepEqual(probes.waits, Array(9).fill(10_000));
+});
 
 test("both exposed accounts are probed in order and receive exactly one failure each", async () => {
   const probes = mockDownloads({
-    A: [200, 403, 403, 403],
-    B: [200, 200, 200, 200],
+    A: Array(10).fill(200),
+    B: Array(10).fill(200),
   });
   const failures = await failedProbes(probes);
   assert.equal(failures.length, 2);
-  assert.match(failures[0], /Account A .*SERVED UNTIL 5s/);
-  assert.match(failures[1], /Account B .*persistent.*CRITICAL/);
-  assert.deepEqual(
-    probes.calls,
-    [0, 5000, 30000, 60000].flatMap((t) => [
-      ["A", t],
-      ["B", t],
-    ]),
-  );
-  assert.deepEqual(probes.waits, [5000, 25000, 30000]);
+  assert.match(failures[0], /Account A .*persistent/);
+  assert.match(failures[1], /Account B .*CRITICAL/);
+  assert.deepEqual(probes.calls, pairedCalls(90));
+});
+
+test("a B transport error during polling cannot be erased by subsequent denials", async () => {
+  const probes = mockDownloads({
+    A: [200, 200, 403],
+    B: [403, "transport", 404],
+  });
+  const failures = await failedProbes(probes);
+  assert.equal(failures.length, 1);
+  assert.match(failures[0], /Account B .*denial could not be verified/);
+  assert.deepEqual(probes.calls, pairedCalls(20));
+});
+
+test("a rate limit is not an owner denial", async () => {
+  const probes = mockDownloads({ A: [200, 429], B: [403, 403] });
+  const failures = await failedProbes(probes);
+  assert.equal(failures.length, 1);
+  assert.match(failures[0], /Account A .*denial could not be verified/);
+  assert.deepEqual(probes.calls, pairedCalls(10));
 });
 
 test("a transport error does not block the next account or imply disclosure", async () => {
@@ -314,7 +329,7 @@ test("a transport error does not block the next account or imply disclosure", as
   ]);
   assert.deepEqual(probes.waits, []);
   assert.deepEqual(failures, [
-    "Account A | source source | Deleted object denial could not be verified.",
+    "Account A | source source | Deleted object denial could not be verified within 90s.",
   ]);
   assert.match(probes.ctx.output[0], /HTTP unavailable .*bytes unknown/);
   assert.match(probes.ctx.output[1], /Account B .*HTTP 403 .*denied/);
@@ -340,8 +355,9 @@ test("only safe cache diagnostics survive the real request adapter, including on
       new globalThis.Response("private sentinel", { status: 403, headers }),
   );
   await checkDeletedObject(ctx, source, true);
-  assert.equal(ctx.output.length, 2);
-  for (const [i, line] of ctx.output.entries()) {
+  assert.equal(ctx.output.length, 3);
+  assert.ok(ctx.output.at(-1).startsWith("PASS | Storage cleanup"));
+  for (const [i, line] of ctx.output.slice(0, 2).entries()) {
     assert.ok(line.includes(i === 0 ? "Account A" : "Account B"));
     for (const expected of [
       "HTTP 403",

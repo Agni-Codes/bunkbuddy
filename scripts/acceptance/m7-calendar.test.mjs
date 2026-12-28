@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { preserveHoliday, reviewPdf, reviseCalendar } from "./m7-calendar.mjs";
+import { checkDeletedObject } from "./m7-files.mjs";
+import { comparisonName, runM7 } from "./m7.mjs";
 import { SafeError } from "./safety.mjs";
 
 const scope = { user_id: "owner", semester_id: "term" };
@@ -277,6 +279,72 @@ function mockCalendar(mutate = () => {}) {
   };
   return { ctx, writes };
 }
+
+for (const seconds of [40, 70])
+  test(
+    "M7 compares, applies and repeats after keep-events owner denial at " +
+      seconds +
+      "s",
+    async () => {
+      const phases = [],
+        output = [];
+      const { ctx } = mockCalendar((phase) => phases.push(phase));
+      const keep = ctx.cleanupSource;
+      let now = 0;
+      const clock = {
+        now: () => now,
+        async wait(ms) {
+          now += ms;
+        },
+      };
+      ctx.write = (line) => output.push(line);
+      ctx.request = async (_base, _path, { user }) =>
+        user === "A" && now < seconds * 1000
+          ? { ok: true, status: 200, bytes: new Uint8Array(3) }
+          : { ok: false, status: 403 };
+      ctx.cleanupSource = async (id, options) => {
+        await keep(id, options);
+        await checkDeletedObject(
+          ctx,
+          { id, object_key: "owner/" + id + "/original.pdf" },
+          true,
+          clock,
+        );
+        phases.push("access denied");
+      };
+      // Exercise the runner's PDF path. Unrelated CSV, OCR, setup and teardown
+      // have their own fixtures and are outside this calendar backend.
+      ctx.check = async (name, work) => {
+        if (
+          name.startsWith("M7 PDF evidence") ||
+          name === "M7 delete source and retain accepted events" ||
+          name === comparisonName
+        ) {
+          await work();
+          phases.push(name);
+        }
+        return true;
+      };
+      await runM7(ctx);
+      const expected = [
+        "access denied",
+        "M7 delete source and retain accepted events",
+        "compare",
+        "applied",
+        "repeat",
+        comparisonName,
+      ];
+      assert.deepEqual(
+        phases.filter((phase) => expected.includes(phase)),
+        expected,
+      );
+      assert.equal(now, seconds * 1000);
+      assert.equal(
+        output.some((line) => line.startsWith("WARN |")),
+        seconds > 60,
+      );
+    },
+  );
 
 test("M7 reviews only synthetic evidence, keeps a merged holiday, applies exact changes and repeats without duplicates", async () => {
   const { ctx, writes } = mockCalendar();
