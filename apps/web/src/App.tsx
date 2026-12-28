@@ -124,10 +124,7 @@ function Settings({
       {user ? (
         <section className="panel settings-panel account-summary">
           <h2>Your account</h2>
-          <p>
-            Signed in as {user.email}. Private timetable, calendar and rule
-            settings use this account.
-          </p>
+          <p>Signed in as {user.email}.</p>
         </section>
       ) : (
         <AccountGate destination="/settings" />

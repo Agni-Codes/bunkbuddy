@@ -84,15 +84,8 @@ export function AccountGate({
   return (
     <section className="panel settings-panel account-panel tt-panel tt-empty">
       <span className="tt-kicker">YOUR ACCOUNT</span>
-      <h2>
-        {destination === "/settings"
-          ? "Your BunkBuddy account."
-          : "Build your weekly timetable."}
-      </h2>
-      <p>
-        Timetables are private to your BunkBuddy account. Sign in to create
-        semesters, manage sections and save changes.
-      </p>
+      <h2>Sign in to BunkBuddy</h2>
+      <p>Access your private workspace and save changes to your account.</p>
       {supabase ? (
         <form onSubmit={login}>
           <label>
@@ -111,9 +104,8 @@ export function AccountGate({
         </form>
       ) : (
         <p className="tt-notice">
-          Account storage is not configured in this environment. Set the public
-          Supabase project URL and anon key to enable it. No demo timetable is
-          substituted.
+          Sign-in is unavailable in this environment. Configure the Supabase
+          project URL and a public key to enable account access.
         </p>
       )}
       {message && <p role="status">{message}</p>}
