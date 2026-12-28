@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { readFile } from "node:fs/promises";
+import { performance } from "node:perf_hooks";
+import { setTimeout } from "node:timers/promises";
 import { URL } from "node:url";
 import { LIMIT_FAILURE } from "./security.mjs";
+import { SafeError } from "./safety.mjs";
 
 // Reserve the exact object before sending bytes. A lost response must not
 // prevent reconciliation via the API in the runner's finally block.
@@ -72,12 +75,12 @@ export const denied = (response) =>
   (response.status === 400 &&
     ["401", "403", "404"].includes(String(response.data?.statusCode)));
 
-function download(ctx, path, user) {
+function download(ctx, path, user, reportCache = false) {
   return ctx.request(
     "supabase",
     "/storage/v1/object/authenticated/academic-sources/" +
       path.split("/").map(encodeURIComponent).join("/"),
-    { user },
+    { user, reportCache },
   );
 }
 
@@ -93,26 +96,129 @@ export async function checkLiveObject(ctx, source) {
   );
 }
 
-export async function checkDeletedObject(ctx, source, both) {
-  const checks = await Promise.allSettled(
-    (both ? ["A", "B"] : ["A"]).map(async (user) => {
-      const result = await download(ctx, source.object_key, user);
-      if (both && result.ok) {
-        const attempt = ctx.security.reserve({
-          kind: "storage",
-          bucket: "academic-sources",
-          path: source.object_key,
-          sourceId: source.id,
-          operation: "DOWNLOAD",
-        });
-        ctx.security.allowed(attempt);
-      }
-      return denied(result);
-    }),
+// A failed parent check consumes these results once, without generating an
+// additional generic write failure or counting diagnostic retries as incidents.
+export class DeletedObjectFailure extends SafeError {
+  constructor(failures) {
+    super("Deleted object access verification failed.");
+    this.failures = failures;
+  }
+}
+
+const timer = { now: () => performance.now(), wait: setTimeout };
+
+async function probe(ctx, account, clock) {
+  let response;
+  try {
+    response = await account.download();
+  } catch {
+    // Absence of an HTTP response must never establish denial.
+  }
+  const now = clock.now();
+  account.start ??= now;
+  const elapsed = Math.round((now - account.start) / 1000);
+  const status = response?.status ?? "unavailable";
+  const bytes = response?.unreadable
+    ? "unknown"
+    : (response?.bytes?.byteLength ?? "unknown");
+  account.last = response?.ok
+    ? "readable"
+    : response && account.denied(response)
+      ? "denied"
+      : "unknown";
+  if (account.last === "denied") account.firstDenied ??= elapsed;
+  if (account.last === "readable") {
+    if (account.firstDenied !== undefined) account.reappeared = true;
+    account.exposed = true;
+  }
+  ctx.write(
+    "Storage | " +
+      account.label +
+      " | +" +
+      elapsed +
+      "s | HTTP " +
+      status +
+      " | bytes " +
+      bytes +
+      " | " +
+      (response?.cache ?? "cache headers unavailable") +
+      " | " +
+      account.last,
   );
-  ctx.assert(
-    checks.every((check) => check.status === "fulfilled" && check.value),
-    "Deleted source remains directly downloadable or denial could not be verified.",
+}
+
+function classify(account) {
+  if (!account.exposed && account.last === "denied") return null;
+  let reason;
+  if (!account.exposed) reason = "Deleted object denial could not be verified.";
+  else if (account.reappeared)
+    reason =
+      "SECURITY: deleted object readable again after a denial (intermittent)";
+  else if (account.last === "unknown")
+    reason = "SECURITY: deleted object was readable, final denial unverified";
+  else if (account.last === "readable")
+    reason = "SECURITY: deleted object still readable (persistent)";
+  else
+    reason =
+      "DELETED OBJECT SERVED UNTIL " +
+      account.firstDenied +
+      "s (propagation or cache)";
+  return (
+    account.label +
+    " | " +
+    reason +
+    (account.user === "B" && account.exposed
+      ? " | CRITICAL: another account could read it"
+      : "")
+  );
+}
+
+async function verifyDownloads(ctx, accounts, clock) {
+  // Check both accounts immediately before any wait so B's initial visibility
+  // cannot be masked by waiting for an owner response to expire.
+  for (const account of accounts) await probe(ctx, account, clock);
+  for (const seconds of [5, 30, 60]) {
+    for (const account of accounts) {
+      if (!account.exposed) continue;
+      const remaining = account.start + seconds * 1000 - clock.now();
+      if (remaining > 0) await clock.wait(remaining);
+      await probe(ctx, account, clock);
+    }
+  }
+  const failures = accounts.map(classify).filter(Boolean);
+  if (failures.length) throw new DeletedObjectFailure(failures);
+}
+
+export async function checkDeletedObject(ctx, source, both, clock = timer) {
+  if (!both) {
+    ctx.assert(
+      denied(await download(ctx, source.object_key, "A")),
+      "Deleted source remains directly downloadable or denial could not be verified.",
+    );
+    return;
+  }
+  const accounts = ["A", "B"].map((user) => ({
+    user,
+    label: "Account " + user + " | source " + source.id,
+    download: () => download(ctx, source.object_key, user, true),
+    denied,
+  }));
+  await verifyDownloads(ctx, accounts, clock);
+}
+
+export async function checkRetiredCsvApi(ctx, source, clock = timer) {
+  await verifyDownloads(
+    ctx,
+    [
+      {
+        user: "A",
+        label: "Account A | CSV API | source " + source.id,
+        download: () =>
+          ctx.api("/v1/sources/" + source.id + "/file", { reportCache: true }),
+        denied: (response) => [404, 409].includes(response.status),
+      },
+    ],
+    clock,
   );
 }
 

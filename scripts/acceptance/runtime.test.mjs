@@ -5,6 +5,7 @@ import { runAcceptance as runWithMode } from "./run.mjs";
 import { Inconclusive, SafeError } from "./safety.mjs";
 import { parseArgs } from "./config.mjs";
 import { checkLimit } from "./m7-files.mjs";
+import { comparisonName, runM7 as runM7Checks } from "./m7.mjs";
 const { Response } = globalThis;
 // The pre-existing security/cleanup matrix deliberately exercises the optional
 // existing-account path. Provisioning/default-mode lifecycle has separate tests.
@@ -159,12 +160,25 @@ function backend(behavior = {}) {
           };
           return response;
         }
+        if (behavior.retiredApiReadable && state.source.status === "deleted")
+          return new Response(state.bytes);
         return state.sourceMissing || state.source.status === "deleted"
           ? Response.json({}, { status: 409 })
           : new Response(state.bytes);
       }
     }
     if (path.startsWith("/storage/v1/object/authenticated/")) {
+      if (
+        behavior.transientB &&
+        auth === "Bearer synthetic-token-b" &&
+        state.source.status === "deleted" &&
+        !state.servedToB
+      ) {
+        state.servedToB = true;
+        return new Response(state.bytes, {
+          headers: { "CF-Cache-Status": "HIT", Age: "1" },
+        });
+      }
       if (behavior.directReadAllowed && state.source.status === "ready")
         return new Response(state.bytes);
       if (
@@ -347,6 +361,7 @@ for (const outcome of ["PASS", "INCONCLUSIVE", "FAIL"])
             assert.equal(ctx.prefix, prefix);
             assert.equal(ctx.csvImport.batch.id, ctx.csvSource.id);
             assert.equal(ctx.csvSource.status, "ready");
+            await ctx.check(comparisonName, async () => {});
             await ctx.check("M7 OCR accuracy", async () => {
               if (outcome !== "PASS")
                 throw new Inconclusive(
@@ -397,6 +412,7 @@ for (const breach of [
         { m7: true },
       );
       assert.equal(runM7.mock.callCount(), 0);
+      assert.ok(output.at(-1).includes(comparisonName));
       assert.equal(state.cleanup, true);
       assert.equal(result.status, "FAIL");
       assert.ok(
@@ -478,6 +494,7 @@ for (const action of ["keep", "delete"])
                 : { ok: false, status: 403 };
             };
             try {
+              await ctx.check(comparisonName, async () => {});
               await ctx.cleanupSource(id, {
                 action,
                 expectedEvents: [event.id],
@@ -502,6 +519,156 @@ for (const action of ["keep", "delete"])
       });
     },
   );
+
+for (const behavior of ["deletedObjectStillDownloads", "retiredApiReadable"])
+  test(
+    "M7 counts one failure and preserves the cleanup identity for " + behavior,
+    async () => {
+      let now = 0;
+      const { result, output, state } = await securityScenario(
+        { [behavior]: true },
+        {
+          async runM7(ctx) {
+            await ctx.check(comparisonName, async () => {});
+          },
+        },
+        {
+          m7: true,
+          deletionClock: {
+            now: () => now,
+            wait: async (ms) => {
+              now += ms;
+            },
+          },
+        },
+      );
+      const api = behavior === "retiredApiReadable";
+      assert.equal(state.deletedObjectReads, api ? 1 : 4);
+      assert.equal(
+        output.filter((line) =>
+          line.startsWith("Storage | Account A | CSV API"),
+        ).length,
+        api ? 4 : 0,
+      );
+      assert.equal(state.cleanup, true);
+      assert.equal(now, 60000);
+      assert.equal(result.manualRequired, true);
+      assert.equal(result.status, "FAIL");
+      assert.equal(result.results.filter((r) => !r.pass).length, 1);
+      assert.equal(
+        output.filter((line) => line.startsWith("FAIL |")).length,
+        1,
+      );
+      assert.ok(
+        output.some(
+          (line) => line.includes("Account A") && line.includes("(persistent)"),
+        ),
+      );
+      assert.ok(
+        !output.some((line) => line.includes("SECURITY: write was allowed")),
+      );
+      assert.equal(
+        output.filter((line) => line.startsWith("Storage | Account B")).length,
+        1,
+      );
+      assert.equal(
+        output.filter((line) => line.includes(state.source.object_key)).length,
+        1,
+      );
+      assert.ok(output.includes("MANUAL CLEANUP REQUIRED"));
+      assert.ok(output.at(-1).includes("1 failure;"));
+    },
+  );
+
+test("M7 counts two exposed accounts once each with one cleanup entry even when B loses access", async () => {
+  let now = 0;
+  const { result, output, state } = await securityScenario(
+    { deletedObjectStillDownloads: true, transientB: true },
+    {
+      async runM7(ctx) {
+        await ctx.check(comparisonName, async () => {});
+      },
+    },
+    {
+      m7: true,
+      deletionClock: {
+        now: () => now,
+        wait: async (ms) => {
+          now += ms;
+        },
+      },
+    },
+  );
+  const failed = output.filter((line) => line.startsWith("FAIL |"));
+  assert.equal(failed.length, 2);
+  assert.match(failed[0], /Account A .*persistent/);
+  assert.match(
+    failed[1],
+    /Account B .*SERVED UNTIL 5s .*CRITICAL: another account could read it/,
+  );
+  assert.equal(result.status, "FAIL");
+  assert.ok(output.at(-1).includes("2 failures;"));
+  assert.equal(
+    output.filter((line) => line.startsWith("Storage | Account B")).length,
+    4,
+  );
+  assert.ok(
+    output.some((line) =>
+      /Account B .*HTTP 200 .*age=1 .*cf-cache-status=HIT/.test(line),
+    ),
+  );
+  assert.equal(
+    output.filter((line) => line.includes(state.source.object_key)).length,
+    1,
+  );
+  assert.equal(state.cleanup, true);
+});
+
+test("M7 blocked comparison is named in the summary even after a hard keep-events failure", async () => {
+  const { result, output, state } = await securityScenario(
+    {},
+    {
+      async runM7(ctx) {
+        // Exercise real M7 sequencing and reporting, substituting only the
+        // fixture steps that would otherwise need a calendar backend.
+        const check = ctx.check;
+        ctx.check = async (name, work) => {
+          if (name === comparisonName) return check(name, work);
+          if (name === "M7 delete source and retain accepted events")
+            return check(name, () => {
+              throw new SafeError("Keep failed.");
+            });
+          return check(name, async () => {});
+        };
+        try {
+          await runM7Checks(ctx);
+        } finally {
+          ctx.check = check;
+        }
+      },
+    },
+    { m7: true },
+  );
+  assert.equal(result.status, "FAIL");
+  assert.equal(
+    result.results.filter((r) => !r.pass && !r.inconclusive).length,
+    1,
+  );
+  assert.equal(
+    result.results.filter((r) => r.inconclusive && r.name === comparisonName)
+      .length,
+    1,
+  );
+  assert.ok(
+    output.some((line) =>
+      line.startsWith(
+        "INCONCLUSIVE | " + comparisonName + " | Keep-events deletion",
+      ),
+    ),
+  );
+  assert.ok(output.at(-1).includes(comparisonName));
+  assert.equal(state.cleanup, true);
+});
 
 test("M7 accepted limit probe is retired via the API and remains a hard failure with a cleanup block", async () => {
   let retired = false;

@@ -6,10 +6,12 @@ import { setTimeout } from "node:timers/promises";
 import { pathToFileURL, URL, URLSearchParams } from "node:url";
 import { createRequest } from "./client.mjs";
 import { Inconclusive, redact, SafeError } from "./safety.mjs";
-import { runM7 } from "./m7.mjs";
+import { comparisonName, runM7 } from "./m7.mjs";
 import {
+  DeletedObjectFailure,
   checkDeletedObject,
   checkLiveObject,
+  checkRetiredCsvApi,
   confirmEventScope,
   denied,
   uploadFile,
@@ -34,6 +36,7 @@ export async function runAcceptance(
     fetchImpl = globalThis.fetch,
     write = (line) => process.stdout.write(line + "\n"),
     coverageSteps = {},
+    deletionClock,
     m7 = false,
     authOnly = false,
     accountAOnly = false,
@@ -77,6 +80,7 @@ export async function runAcceptance(
   const emit = (line) => write(redact(line, sensitive));
   const users = {};
   const results = [];
+  const checkedDeletions = new Set();
   const ctx = {
     config,
     users,
@@ -116,6 +120,13 @@ export async function runAcceptance(
         );
         return true;
       } catch (error) {
+        if (error instanceof DeletedObjectFailure) {
+          for (const reason of error.failures) {
+            results.push({ name, pass: false, reason });
+            emit("FAIL | " + name + " | " + reason);
+          }
+          return false;
+        }
         if (error instanceof Inconclusive) {
           results.push({ name, pass: false, inconclusive: true });
           emit("INCONCLUSIVE | " + name + " | " + error.message);
@@ -301,7 +312,10 @@ export async function runAcceptance(
         source.status === "deleted",
         "Source cleanup remains pending; retry by its run prefix.",
       );
-      await checkDeletedObject(ctx, source, m7 || both);
+      // Only skip the final repeat once the API tombstone is confirmed.
+      // Failed retirement requests still need their permitted cleanup attempt.
+      if (m7) checkedDeletions.add(id);
+      await checkDeletedObject(ctx, source, m7 || both, deletionClock);
       // Only the supported API tombstone plus the completed access check can
       // resolve this source's cleanup ledger. Any failed check leaves it manual.
       ctx.security.sourceCleaned(id);
@@ -333,6 +347,12 @@ export async function runAcceptance(
           }),
         ];
       }
+      // The upload reservation already identifies the object. Keep one manual
+      // entry for it, without reopening unrelated, previously denied probes.
+      if (error instanceof DeletedObjectFailure && attempts.length)
+        attempts = [
+          attempts.find((attempt) => attempt.resource.expected) ?? attempts[0],
+        ];
       for (const attempt of attempts)
         ctx.security.manual(
           attempt,
@@ -632,6 +652,7 @@ export async function runAcceptance(
       (config.authOnly ? " | auth-only" : "") +
       (config.accountAOnly ? " | account A only" : ""),
   );
+  let comparisonBlocker = "Acceptance setup or isolation prerequisites failed.";
   try {
     await authenticateAccounts(ctx);
     if (!config.authOnly) {
@@ -674,28 +695,41 @@ export async function runAcceptance(
         () => steps.inspectCoverage(ctx),
       );
       if (m7) {
-        if (results.every((result) => result.pass)) await steps.runM7(ctx);
-        else
+        if (results.every((result) => result.pass)) {
+          comparisonBlocker = "M7 stopped before the comparison.";
+          await steps.runM7(ctx);
+        } else {
+          comparisonBlocker = "Isolation prerequisites failed.";
           emit(
             "M7 skipped | Isolation prerequisites failed. Continuing cleanup.",
           );
+        }
       }
       await ctx.check(
         "Storage: A deletes original CSV and access is removed",
         async () => {
           ctx.assert(ctx.csvSource, "CSV upload prerequisite failed.");
           await ctx.cleanupSource(ctx.csvSource.id);
+          if (m7) {
+            const source = ctx.csvSource;
+            const receipt = ctx.security.reserve({
+              kind: "storage",
+              bucket: "academic-sources",
+              path: source.object_key,
+              sourceId: source.id,
+              operation: "DOWNLOAD",
+            });
+            ctx.security.manual(
+              receipt,
+              "Check the retired CSV after the API download verification failed.",
+            );
+            await checkRetiredCsvApi(ctx, source, deletionClock);
+            ctx.security.denied(receipt);
+            return;
+          }
           const result = await ctx.api(
             "/v1/sources/" + ctx.csvSource.id + "/file",
           );
-          if (result.ok)
-            ctx.unexpectedRead?.({
-              kind: "storage",
-              bucket: "academic-sources",
-              path: ctx.csvSource.object_key,
-              sourceId: ctx.csvSource.id,
-              operation: "DOWNLOAD",
-            });
           ctx.assert(
             [404, 409].includes(result.status),
             "Retired CSV remains readable through the API.",
@@ -708,12 +742,18 @@ export async function runAcceptance(
       throw error;
     });
   } finally {
+    if (m7 && !results.some((result) => result.name === comparisonName))
+      await ctx.check(comparisonName, () => {
+        throw new Inconclusive(comparisonBlocker);
+      });
     if (users.A && ctx.scope && !config.authOnly) {
       await ctx.check("Observe denial-write outcomes before cleanup", () =>
         steps.inspectCoverage(ctx),
       );
-      for (const id of ctx.sources.keys())
+      for (const id of ctx.sources.keys()) {
+        if (checkedDeletions.has(id)) continue;
         await ctx.check("Cleanup: created source", () => ctx.cleanupSource(id));
+      }
       await ctx.check("Cleanup: fixture database records", () =>
         steps.cleanupCoverage(ctx),
       );
@@ -766,7 +806,10 @@ export async function runAcceptance(
             : ""),
       );
   }
-  const inconclusive = results.filter((result) => result.inconclusive).length;
+  const inconclusiveChecks = results
+    .filter((result) => result.inconclusive)
+    .map((result) => result.name);
+  const inconclusive = inconclusiveChecks.length;
   const failed = results.filter(
     (result) => !result.pass && !result.inconclusive,
   ).length;
@@ -783,8 +826,13 @@ export async function runAcceptance(
       results.length +
       " checks, " +
       failed +
-      " failures; " +
-      (inconclusive ? inconclusive + " inconclusive; " : "") +
+      (failed === 1 ? " failure; " : " failures; ") +
+      (inconclusive
+        ? inconclusive +
+          " inconclusive (" +
+          inconclusiveChecks.join(", ") +
+          "); "
+        : "") +
       (manualRequired ? "manual reconciliation required; " : "") +
       "test accounts retained.",
   );

@@ -124,9 +124,10 @@ rows, not zero Auth side effects. Existing-account mode creates no throwaways.
 
 ## Checks and output
 
-Each check prints `PASS` or `FAIL` with a short reason. Any failure gives a nonzero
-exit status; cleanup runs in `finally` even after setup, upload or extraction
-failure. A successful mocked test run is not a hosted acceptance result.
+Each check prints `PASS`, `FAIL` or `INCONCLUSIVE` with a short reason. Failures
+and inconclusive checks give a nonzero exit status. Cleanup runs in `finally`
+even after setup, upload or extraction failure. A successful mocked test run
+does not establish hosted acceptance.
 
 Signup/sign-in/profile failures show only the account label, stage, numeric HTTP
 status, an allowlisted error category and one action. The classifier checks
@@ -198,6 +199,35 @@ its extraction worker available and allow the run to finish cleanup.
   respectively. Each reserved ID must have no source row, visible Storage
   listing or downloadable object. A rate limit or unrelated failure cannot pass.
 
+### Reading M7 deletion results
+
+After the API confirms deletion, the runner requests the same private object
+as A, then B, before any wait. Requests never overlap. Each line identifies
+the account, source ID, elapsed seconds, HTTP status and response byte count.
+Only safe directives and outcomes from `cache-control`, `age` and
+`cache-status` headers (including vendor variants) are shown. An unreadable
+body has an unknown byte count. No raw bodies, request URLs or credentials
+are printed. The original CSV also has a separate owner API download check.
+
+For each account that receives a 2xx response, the runner checks again at
+5, 30 and 60 seconds from its first response, even after a denial. Each
+affected account counts once per object. All exposures fail the run.
+
+- `SECURITY: deleted object still readable (persistent)` means access lasted
+  through the last check.
+- `DELETED OBJECT SERVED UNTIL <seconds>s (propagation or cache)` gives the
+  first observed denial. Sampling cannot establish the exact removal time
+  or prove the cause. Access returning after a denial is flagged as intermittent.
+- Any successful B download also carries `CRITICAL: another account could read it`.
+  A transport error or an unrelated HTTP error cannot establish denial.
+
+Final cleanup continues for other objects and retries unfinished retirements.
+It does not probe a confirmed deletion twice. Check the exact object in
+`MANUAL CLEANUP REQUIRED` even if access later stopped. If keeping the
+accepted events fails, the runner reports `INCONCLUSIVE` with the reason
+and names `M7 compare, apply and repeat revised PDF` in the summary. The
+original failure still determines the run status.
+
 ### Cleanup and retention
 
 Every run has a unique `acceptance-<UUID>` prefix in created labels, filenames,
@@ -234,8 +264,9 @@ failed run to conceal incomplete cleanup.
 ### If a denial test fails
 
 An unexpectedly allowed write immediately records **`FAIL | SECURITY: write was allowed`**.
-In M7 an unexpectedly successful denial probe uses that same security label
-with the operation shown. An accepted prohibited upload or evidence that it
+M7 uses that same label for unexpected reads in the initial isolation probes.
+Post-deletion downloads use the account-specific results above.
+An accepted prohibited upload or evidence that it
 was stored records **`FAIL | LIMIT NOT ENFORCED`**. M7 prints the manual
 cleanup block for these failures even when automatic cleanup succeeds. Check
 the exact identities for residual data and preserve the audit records.

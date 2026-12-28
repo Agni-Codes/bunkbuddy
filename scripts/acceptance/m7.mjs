@@ -2,6 +2,9 @@ import { csvRoundTrip } from "./m7-csv.mjs";
 import { checkOcr } from "./m7-ocr.mjs";
 import { reviewPdf, preserveHoliday, reviseCalendar } from "./m7-calendar.mjs";
 import { checkLimit } from "./m7-files.mjs";
+import { Inconclusive } from "./safety.mjs";
+
+export const comparisonName = "M7 compare, apply and repeat revised PDF";
 
 export async function deleteCalendars(ctx, reviewed, revised) {
   await ctx.cleanupSource(revised.source.id, {
@@ -58,11 +61,15 @@ export async function runM7(ctx) {
     (await ctx.check("M7 delete source and retain accepted events", () =>
       preserveHoliday(ctx, reviewed),
     ));
-  const applied =
-    preserved &&
-    (await ctx.check("M7 compare, apply and repeat revised PDF", async () => {
-      revised = await reviseCalendar(ctx, reviewed);
-    }));
+  const applied = await ctx.check(comparisonName, async () => {
+    if (!ready) throw new Inconclusive("M6 source retirement failed.");
+    if (!accepted) throw new Inconclusive("Initial PDF review failed.");
+    if (!preserved)
+      throw new Inconclusive(
+        "Keep-events deletion or preservation check failed.",
+      );
+    revised = await reviseCalendar(ctx, reviewed);
+  });
   if (applied)
     await ctx.check("M7 delete sources and their accepted events", () =>
       deleteCalendars(ctx, reviewed, revised),
