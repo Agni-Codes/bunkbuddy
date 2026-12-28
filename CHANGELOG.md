@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Block server-only Supabase keys before Vite serves or builds the web app and show a safe startup error if the client encounters one.
+
 - Use the same account and sign-in wording across Calendar, Settings and Timetable.
 
 - Improve Stage 3 dev acceptance with safe Auth error diagnostics, an owner-selected mail domain and an optional single-account signup check. Full acceptance still requires two distinct users.
