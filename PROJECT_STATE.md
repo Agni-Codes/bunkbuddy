@@ -89,3 +89,12 @@ Run these later in owner-controlled PowerShell terminals after the dev env files
 
 - `sync_runs` and `sync_snapshots` were unseeded. Each covered read isolation and write denial only. Account B saw zero rows and could not insert or update. Neither check established whether B could read a seeded row belonging to A.
 - Source deletion checks covered the API result, the tombstone and denied downloads. Storage policies can hide a retired object even if its bytes remain. During M7, the owner must verify that the deleted object is absent from the private `academic-sources` bucket in the Supabase dashboard. See the [acceptance guide](https://github.com/Agni-Codes/bunkbuddy/blob/358dbe6aaebe2643442b547abadcb228fb63d19e/docs/acceptance-dev.md#known-coverage-limits).
+
+## Stage 3 acceptance evidence — M7 owner run
+
+- **[PR #32](https://github.com/Agni-Codes/bunkbuddy/pull/32) | MERGE PENDING.** At evidence capture, GitHub showed an open draft at [`6b75bcf`](https://github.com/Agni-Codes/bunkbuddy/commit/6b75bcfb923b9401b28b39e269c2b98188f78358). `origin/main` still ended at PR #31. No squash commit was available to record.
+- **M7 | PASS (owner-run).** All 229 hosted dev checks passed with zero failures. Storage isolation held. Account B was denied at every tested access point. OCR matched 100% of expected events on synthetic fixtures only.
+- **Owner-only read window.** Account A could still read a deleted PDF for approximately 50–61 seconds. The owner accepted this as consistent with Storage CDN propagation. [Supabase documents up to 60 seconds for Smart CDN invalidation](https://supabase.com/docs/guides/storage/cdn/smart-cdn). The [M7 acceptance guide](https://github.com/Agni-Codes/bunkbuddy/blob/6b75bcfb923b9401b28b39e269c2b98188f78358/docs/acceptance-dev.md#reading-m7-deletion-results) documents the warning above 60 seconds and the 90-second failure threshold. Denied downloads alone cannot prove physical deletion.
+- **Coverage limits.** `sync_runs` and `sync_snapshots` covered read isolation and write denial only. Neither table had seeded cross-user rows.
+- **M5 | PARTIAL.** M6 and M7 provide the two-account isolation evidence. Subjects and attendance still use static demo data, so their hosted persistence and isolation remain untested.
+- **Production readiness.** Configure and verify the cleanup scheduler, review the owner-only CDN read window, confirm the Supabase plan and evaluate OCR on real documents.
