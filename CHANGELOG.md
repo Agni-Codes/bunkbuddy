@@ -8,6 +8,8 @@
 
 - Use the same account and sign-in wording across Calendar, Settings and Timetable.
 
+- Add the optional Stage 3 `--m7` owner acceptance checks for timetable CSV round trips, synthetic PDF and OCR review, calendar revisions, private source cleanup and upload limits. Poll both accounts after deletion, warn when owner denial takes over 60 seconds, fail if owner access persists at 90 seconds or another account ever reads the file, and identify blocked calendar comparisons in the summary.
+
 - Improve Stage 3 dev acceptance with safe Auth error diagnostics, an owner-selected mail domain and an optional single-account signup check. Full acceptance still requires two distinct users.
 
 - Change the Lighthouse FID gate from worst-of-3 to median-of-5, retaining the 100 ms threshold after first-attempt outliers of 150 ms (#19) and 153 ms (#25) passed on rerun. Use median-run performance/accessibility, median LCP and pessimistic CLS with unchanged numeric budgets; add no warm-up or total-blocking-time assertion.

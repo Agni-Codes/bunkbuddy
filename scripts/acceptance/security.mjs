@@ -1,9 +1,14 @@
 import { SafeError } from "./safety.mjs";
 
 export const WRITE_ALLOWED = "SECURITY: write was allowed";
+export const LIMIT_FAILURE = "LIMIT NOT ENFORCED";
 
 function validate(resource) {
-  if (!["INSERT", "UPDATE", "DELETE"].includes(resource.operation))
+  if (
+    !["INSERT", "UPDATE", "DELETE", "DOWNLOAD", "SELECT"].includes(
+      resource.operation,
+    )
+  )
     throw new SafeError("Invalid write-audit operation.");
   if (resource.kind === "row") {
     if (
@@ -53,7 +58,12 @@ function identityText(resource) {
 }
 
 /** Separate unauthorized writes from ordinary fixture/retention provenance. */
-export function createWriteAudit({ prefix, write, recordFailure }) {
+export function createWriteAudit({
+  prefix,
+  write,
+  recordFailure,
+  verifyFailures = false,
+}) {
   if (typeof prefix !== "string" || !/^acceptance-[a-zA-Z0-9_-]+$/.test(prefix))
     throw new SafeError("Invalid acceptance run prefix.");
   const attempts = [];
@@ -90,10 +100,13 @@ export function createWriteAudit({ prefix, write, recordFailure }) {
         attempt.needsManual = true;
         // Record before any read, assertion or cleanup can fail. Cleanup cannot
         // remove this result even when all of the affected data is removed.
-        recordFailure(WRITE_ALLOWED, attempt.resource);
+        const failure = attempt.resource.limitProbe
+          ? LIMIT_FAILURE
+          : WRITE_ALLOWED;
+        recordFailure(failure, attempt.resource);
         write(
           "FAIL | " +
-            WRITE_ALLOWED +
+            failure +
             " | " +
             attempt.resource.operation +
             " | " +
@@ -133,6 +146,16 @@ export function createWriteAudit({ prefix, write, recordFailure }) {
       );
     },
     report() {
+      // M7 also requires an independent dashboard check after a demonstrated
+      // breach, even if the permitted API cleanup subsequently succeeded.
+      if (verifyFailures)
+        for (const attempt of attempts) {
+          if (attempt.allowed && !attempt.needsManual) {
+            attempt.needsManual = true;
+            attempt.reason =
+              "Cleanup ran after an unexpected success. Verify this exact identity and remove only residual synthetic data.";
+          }
+        }
       const pending = attempts.filter((attempt) => attempt.needsManual);
       if (!pending.length) return pending;
       write("MANUAL CLEANUP REQUIRED");
@@ -143,11 +166,13 @@ export function createWriteAudit({ prefix, write, recordFailure }) {
         write("Reason: " + attempt.reason);
         if (resource.kind === "row")
           write(
-            resource.existingProfile
-              ? "Steps: Supabase dashboard > Table Editor > " +
+            resource.operation === "SELECT"
+              ? "Steps: Supabase dashboard > Table Editor > inspect the exact probe scope above. Check read isolation and verify cleanup of this run only. Never delete an existing account, profile or unrelated row."
+              : resource.existingProfile
+                ? "Steps: Supabase dashboard > Table Editor > " +
                   resource.table +
                   " > filter by the exact row id above > inspect the affected existing row. Do not delete a pre-existing profile or test account."
-              : "Steps: Supabase dashboard > Table Editor > " +
+                : "Steps: Supabase dashboard > Table Editor > " +
                   resource.table +
                   " > filter by ALL row-id fields above > verify this run's synthetic provenance > delete only the probe row if permitted. If references or immutable history block deletion, stop and record it; do not broaden deletion or run unreviewed SQL.",
           );

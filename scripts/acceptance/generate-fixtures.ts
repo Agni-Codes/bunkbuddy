@@ -43,24 +43,32 @@ assert.deepEqual(
 const { PDFDocument, StandardFonts } = createRequire(
   new URL("../../apps/academic-api/package.json", import.meta.url),
 )("pdf-lib");
-const document = await PDFDocument.create();
-const fixedDate = new Date("2028-01-01T00:00:00.000Z");
-document.setCreationDate(fixedDate);
-document.setModificationDate(fixedDate);
-document.setTitle("Synthetic acceptance calendar - not official");
-document.setCreator("BunkBuddy synthetic fixture generator");
-document.setProducer("pdf-lib");
-const font = await document.embedFont(StandardFonts.Helvetica);
-const page = document.addPage([900, 360]);
-const lines = [
-  "Synthetic acceptance calendar - not official",
+async function calendarPdf(events: string[]) {
+  const document = await PDFDocument.create();
+  const fixedDate = new Date("2028-01-01T00:00:00.000Z");
+  const title = "Synthetic acceptance calendar - not official";
+  document.setCreationDate(fixedDate);
+  document.setModificationDate(fixedDate);
+  document.setTitle(title);
+  document.setCreator("BunkBuddy synthetic fixture generator");
+  document.setProducer("pdf-lib");
+  const font = await document.embedFont(StandardFonts.Helvetica);
+  const page = document.addPage([900, 360]);
+  for (const [index, line] of [title, ...events].entries())
+    page.drawText(line, { font, size: 28, x: 30, y: 300 - index * 65 });
+  return Uint8Array.from(await document.save());
+}
+const pdf = await calendarPdf([
   "Synthetic holiday 2028-02-07",
   "Synthetic MSE 2028-02-09",
   "Synthetic semester begins 2028-02-10",
-];
-for (const [index, line] of lines.entries())
-  page.drawText(line, { font, size: 28, x: 30, y: 300 - index * 65 });
-const pdf = Uint8Array.from(await document.save());
+]);
+// The holiday disappears, the exam moves and a new closure appears.
+const revisedPdf = await calendarPdf([
+  "Synthetic MSE 2028-02-11",
+  "Synthetic closure 2028-02-14",
+  "Synthetic semester begins 2028-02-10",
+]);
 // Same raster fixture approach as apps/academic-api/src/extraction/provider.test.ts.
 // Rendering uses bundled PDF standard fonts; it does not start OCR or download a model.
 const png = await new LocalDocumentProvider().render(
@@ -72,6 +80,7 @@ const fixtures = [
   ["acceptance-timetable.csv", csv],
   ["acceptance-calendar-text.pdf", pdf],
   ["acceptance-calendar-ocr.png", png],
+  ["acceptance-calendar-revised.pdf", revisedPdf],
 ] as const;
 for (const [name, bytes] of fixtures)
   assert(bytes.byteLength > 0 && bytes.byteLength < 100_000, `${name} size`);

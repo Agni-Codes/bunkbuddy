@@ -45,6 +45,23 @@ P3 has **no accepted academic_events or extraction data**. D2 fails closed if an
 
 Provider backups are governed by the configured provider retention policy; removing the active object does not promise instant erasure from backups. Before future account deletion, explicitly purge source objects (including tombstones) while ownership metadata is still present; account-level orphan reconciliation belongs to that lifecycle rollout. Structural decoding is not an antivirus scan or an assertion that a PDF is trustworthy. Sources remain private/unverified.
 
+### Owner reads after deletion
+
+The academic API checks source status on each request and must refuse a
+retired original immediately. A direct, authenticated Storage request by
+the former owner may still receive a cached copy. [Supabase Smart CDN](https://supabase.com/docs/guides/storage/cdn/smart-cdn)
+documents up to 60 seconds for deletion updates to reach the edge. It also
+describes authenticated responses cached against an existing access token.
+The propagation estimate does not guarantee a cutoff for every authenticated
+read or clear copies already held by a browser.
+
+[M7 acceptance](acceptance-dev.md#reading-m7-deletion-results) allows only
+the owner's direct Storage read to take time to stop. It warns after 60
+seconds and fails if access persists at 90 seconds. Another account must
+never obtain the file. This test policy changes no permissions. RLS can hide
+a remaining object, so the owner must also verify its absence in Dashboard
+under Storage → `academic-sources` using the exact run object path.
+
 ## CSV version 1
 
 CSV is a separate ingestion path. Original UTF-8 .csv bytes are retained privately as timetable_csv sources after parsing. Invalid structure, binary/invalid UTF-8, unknown/duplicate headers and more than 1,000 records reject the preview. Invalid individual values produce visible row errors and can be skipped while valid rows are selected.

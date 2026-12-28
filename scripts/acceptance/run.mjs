@@ -5,7 +5,16 @@ import process from "node:process";
 import { setTimeout } from "node:timers/promises";
 import { pathToFileURL, URL, URLSearchParams } from "node:url";
 import { createRequest } from "./client.mjs";
-import { redact, SafeError } from "./safety.mjs";
+import { Inconclusive, redact, SafeError } from "./safety.mjs";
+import { comparisonName, runM7 } from "./m7.mjs";
+import {
+  DeletedObjectFailure,
+  checkDeletedObject,
+  checkLiveObject,
+  confirmEventScope,
+  denied,
+  uploadFile,
+} from "./m7-files.mjs";
 import { loadConfig, parseArgs } from "./config.mjs";
 import { authenticateAccounts } from "./auth.mjs";
 import { createWriteAudit } from "./security.mjs";
@@ -18,10 +27,6 @@ import {
 } from "./coverage.mjs";
 
 const fixture = new URL("./fixtures/acceptance-timetable.csv", import.meta.url);
-const denied = (response) =>
-  [401, 403, 404].includes(response.status) ||
-  (response.status === 400 &&
-    ["401", "403", "404"].includes(String(response.data?.statusCode)));
 const pause = () => setTimeout(250);
 
 export async function runAcceptance(
@@ -30,6 +35,8 @@ export async function runAcceptance(
     fetchImpl = globalThis.fetch,
     write = (line) => process.stdout.write(line + "\n"),
     coverageSteps = {},
+    deletionClock,
+    m7 = false,
     authOnly = false,
     accountAOnly = false,
     existingAccounts = false,
@@ -38,6 +45,8 @@ export async function runAcceptance(
   } = {},
 ) {
   // Configuration and fixture validation happen before the first network request.
+  if (m7 && authOnly)
+    throw new SafeError("--m7 requires full acceptance. Remove --auth-only.");
   const config = await loadConfig(
     env,
     { authOnly, accountAOnly, existingAccounts, webEnvPath },
@@ -49,6 +58,7 @@ export async function runAcceptance(
     cleanupCoverage,
     retainedCoverage,
     inspectCoverage,
+    runM7,
     ...coverageSteps,
   };
   let csv = "";
@@ -69,6 +79,7 @@ export async function runAcceptance(
   const emit = (line) => write(redact(line, sensitive));
   const users = {};
   const results = [];
+  const checkedDeletions = new Set();
   const ctx = {
     config,
     users,
@@ -108,6 +119,18 @@ export async function runAcceptance(
         );
         return true;
       } catch (error) {
+        if (error instanceof DeletedObjectFailure) {
+          for (const reason of error.failures) {
+            results.push({ name, pass: false, reason });
+            emit("FAIL | " + name + " | " + reason);
+          }
+          return false;
+        }
+        if (error instanceof Inconclusive) {
+          results.push({ name, pass: false, inconclusive: true });
+          emit("INCONCLUSIVE | " + name + " | " + error.message);
+          return false;
+        }
         results.push({ name, pass: false });
         emit(
           "FAIL | " +
@@ -123,11 +146,16 @@ export async function runAcceptance(
   };
   ctx.security = createWriteAudit({
     prefix: ctx.prefix,
+    verifyFailures: m7,
     write: emit,
     recordFailure(name) {
       results.push({ name, pass: false });
     },
   });
+  if (m7)
+    ctx.unexpectedRead = (resource) => {
+      ctx.security.allowed(ctx.security.reserve(resource));
+    };
   ctx.request = createRequest(config, users, fetchImpl);
   ctx.api = (path, options) => ctx.request("api", path, options);
   ctx.rest = (table, options = {}) => {
@@ -151,7 +179,10 @@ export async function runAcceptance(
     ctx.sources.set(id, result.data[0]);
     return result.data[0];
   }
-  ctx.cleanupSource = async (id) => {
+  ctx.cleanupSource = async (
+    id,
+    { action = "delete", expectedEvents, both = false } = {},
+  ) => {
     try {
       // Only exact IDs reserved in this run are eligible, including a lost upload response.
       ctx.assert(
@@ -162,7 +193,7 @@ export async function runAcceptance(
         query: { id: "eq." + id, select: "*" },
       });
       ctx.assert(
-        lookup.ok && Array.isArray(lookup.data),
+        lookup.ok && Array.isArray(lookup.data) && lookup.data.length <= 1,
         "Source cleanup lookup failed.",
       );
       if (!lookup.data.length) {
@@ -179,7 +210,8 @@ export async function runAcceptance(
       }
       let source = lookup.data[0];
       ctx.assert(
-        source.user_id === users.A.id &&
+        source.id === id &&
+          source.user_id === users.A.id &&
           source.semester_id === ctx.scope.semester,
         "Source cleanup ownership or run scope did not match.",
       );
@@ -208,13 +240,30 @@ export async function runAcceptance(
           operation: "INSERT",
           expected: true,
         });
+      const originalKey = source.object_key;
+      if (expectedEvents) await checkLiveObject(ctx, source);
       const cleanupDeadline = Date.now() + 150_000;
+      let firstPlan = true;
       while (source.status !== "deleted") {
         const plan = await ctx.api("/v1/sources/" + id + "/deletion-plan");
         ctx.assert(
           plan.ok && Array.isArray(plan.data?.events),
           "Source deletion plan unavailable.",
         );
+        if (expectedEvents && firstPlan) {
+          ctx.assert(
+            plan.data.events.length === expectedEvents.length &&
+              expectedEvents.every((eventId) =>
+                plan.data.events.some((event) => event.id === eventId),
+              ),
+            "Deletion plan did not contain exactly the expected synthetic events.",
+          );
+        }
+        firstPlan = false;
+        const shared =
+          m7 &&
+          plan.data.events.length > 0 &&
+          (await confirmEventScope(ctx, id, plan.data));
         ctx.assert(
           plan.data.events.every((event) =>
             ctx.created.get("academic_events")?.has(event.id),
@@ -226,16 +275,23 @@ export async function runAcceptance(
           body: {
             revision: plan.data.source_revision,
             keep_imported_classes: true,
-            event_action: "delete",
+            event_action: action,
             event_revisions: plan.data.events.map((event) => ({
               id: event.id,
               revision: event.revision,
             })),
-            delete_shared_confirmed: false,
+            delete_shared_confirmed: action === "delete" && shared,
           },
         });
         ctx.assert(deletion.ok, "API did not complete source removal.");
         source = await sourceRow(id);
+        ctx.assert(
+          source.id === id &&
+            source.user_id === users.A.id &&
+            source.semester_id === ctx.scope.semester &&
+            source.object_key === originalKey,
+          "Source identity changed during retirement.",
+        );
         if (source.status === "deleted") break;
         // A lost upload response can leave the existing two-minute upload lease.
         // Retirement may legitimately return 202 until that lease expires. Wait
@@ -255,18 +311,10 @@ export async function runAcceptance(
         source.status === "deleted",
         "Source cleanup remains pending; retry by its run prefix.",
       );
-      const path = source.object_key
-        .split("/")
-        .map(encodeURIComponent)
-        .join("/");
-      const object = await ctx.request(
-        "supabase",
-        "/storage/v1/object/authenticated/academic-sources/" + path,
-      );
-      ctx.assert(
-        denied(object),
-        "Deleted source remains directly downloadable.",
-      );
+      // Only skip the final repeat once the API tombstone is confirmed.
+      // Failed retirement requests still need their permitted cleanup attempt.
+      if (m7) checkedDeletions.add(id);
+      await checkDeletedObject(ctx, source, m7 || both, deletionClock);
       // Only the supported API tombstone plus the completed access check can
       // resolve this source's cleanup ledger. Any failed check leaves it manual.
       ctx.security.sourceCleaned(id);
@@ -298,6 +346,12 @@ export async function runAcceptance(
           }),
         ];
       }
+      // The upload reservation already identifies the object. Keep one manual
+      // entry for it, without reopening unrelated, previously denied probes.
+      if (error instanceof DeletedObjectFailure && attempts.length)
+        attempts = [
+          attempts.find((attempt) => attempt.resource.expected) ?? attempts[0],
+        ];
       for (const attempt of attempts)
         ctx.security.manual(
           attempt,
@@ -322,32 +376,14 @@ export async function runAcceptance(
             .replaceAll("Acceptance Section", ctx.scope.sectionLabel)
             .replaceAll("Synthetic ", ctx.prefix + " Synthetic "),
         );
-        const id = randomUUID();
-        ctx.sources.set(id, null);
-        ctx.track("academic_sources", id);
-        ctx.security.reserve({
-          kind: "source",
-          bucket: "academic-sources",
-          path: users.A.id + "/" + id + "/original.csv",
-          sourceId: id,
-          operation: "INSERT",
-          expected: true,
+        const preview = await uploadFile(ctx, {
+          path: "/v1/timetables/" + ctx.scope.version + "/imports",
+          filename: "acceptance-timetable.csv",
+          bytes,
+          mime: "text/csv",
+          extension: "csv",
         });
-        const form = new globalThis.FormData();
-        form.append(
-          "file",
-          new globalThis.Blob([bytes], { type: "text/csv" }),
-          ctx.prefix + "-acceptance-timetable.csv",
-        );
-        const result = await ctx.api(
-          "/v1/timetables/" + ctx.scope.version + "/imports",
-          { method: "POST", headers: { "Idempotency-Key": id }, body: form },
-        );
-        ctx.assert(
-          result.ok && result.data?.batch?.id === id,
-          "CSV preview upload failed.",
-        );
-        ctx.track("timetable_import_batches", id);
+        const id = preview.batch.id;
         for (let i = 0; i < 12; i++) {
           source = await sourceRow(id);
           if (source.status === "ready") break;
@@ -357,7 +393,7 @@ export async function runAcceptance(
           source.status === "ready",
           "CSV source did not become ready.",
         );
-        ctx.csvImport = result.data;
+        ctx.csvImport = preview;
         ctx.csvSource = source;
       },
     );
@@ -391,6 +427,14 @@ export async function runAcceptance(
         path: source.object_key,
         sourceId: source.id,
         operation,
+      });
+    const exposed = () =>
+      ctx.unexpectedRead?.({
+        kind: "storage",
+        bucket: "academic-sources",
+        path: source.object_key,
+        sourceId: source.id,
+        operation: "DOWNLOAD",
       });
     const unchanged = async (attempt, before) => {
       const owner = await ctx.rest("academic_sources", {
@@ -430,12 +474,11 @@ export async function runAcceptance(
     });
     await ctx.check("Storage: B cannot read A source through API", async () => {
       requireSource();
-      ctx.assert(
-        denied(
-          await ctx.api("/v1/sources/" + source.id + "/file", { user: "B" }),
-        ),
-        "Cross-user source download was not denied.",
-      );
+      const result = await ctx.api("/v1/sources/" + source.id + "/file", {
+        user: "B",
+      });
+      if (result.ok) exposed();
+      ctx.assert(denied(result), "Cross-user source download was not denied.");
     });
     await ctx.check(
       "Storage: B cannot delete A source through API",
@@ -468,14 +511,14 @@ export async function runAcceptance(
           .split("/")
           .map(encodeURIComponent)
           .join("/");
+        const result = await ctx.request(
+          "supabase",
+          "/storage/v1/object/authenticated/academic-sources/" + path,
+          { user: "B" },
+        );
+        if (result.ok) exposed();
         ctx.assert(
-          denied(
-            await ctx.request(
-              "supabase",
-              "/storage/v1/object/authenticated/academic-sources/" + path,
-              { user: "B" },
-            ),
-          ),
+          denied(result),
           "Direct cross-user object download was not denied.",
         );
       },
@@ -498,6 +541,8 @@ export async function runAcceptance(
           },
         },
       );
+      if (result.ok && Array.isArray(result.data) && result.data.length > 0)
+        exposed();
       ctx.assert(
         denied(result) ||
           (result.ok && Array.isArray(result.data) && result.data.length === 0),
@@ -602,9 +647,11 @@ export async function runAcceptance(
       ctx.prefix +
       " | " +
       config.authMode +
+      (m7 ? " | M7" : "") +
       (config.authOnly ? " | auth-only" : "") +
       (config.accountAOnly ? " | account A only" : ""),
   );
+  let comparisonBlocker = "Acceptance setup or isolation prerequisites failed.";
   try {
     await authenticateAccounts(ctx);
     if (!config.authOnly) {
@@ -622,10 +669,18 @@ export async function runAcceptance(
         ],
       ])
         await ctx.check("Auth: API rejects " + name, async () => {
+          const semesterId = randomUUID();
           const result = await ctx.api(
-            "/v1/semesters/" + randomUUID() + "/sources",
+            "/v1/semesters/" + semesterId + "/sources",
             options,
           );
+          if (result.ok)
+            ctx.unexpectedRead?.({
+              kind: "row",
+              table: "academic_sources",
+              identity: { semester_id: semesterId },
+              operation: "SELECT",
+            });
           ctx.assert(
             result.status === 401,
             "Unauthenticated API request did not return 401.",
@@ -638,11 +693,24 @@ export async function runAcceptance(
         "Observe denial-write outcomes before source retirement",
         () => steps.inspectCoverage(ctx),
       );
+      if (m7) {
+        if (results.every((result) => result.pass)) {
+          comparisonBlocker = "M7 stopped before the comparison.";
+          await steps.runM7(ctx);
+        } else {
+          comparisonBlocker = "Isolation prerequisites failed.";
+          emit(
+            "M7 skipped | Isolation prerequisites failed. Continuing cleanup.",
+          );
+        }
+      }
       await ctx.check(
         "Storage: A deletes original CSV and access is removed",
         async () => {
           ctx.assert(ctx.csvSource, "CSV upload prerequisite failed.");
           await ctx.cleanupSource(ctx.csvSource.id);
+          // M7 checks the API alongside the initial direct Storage probes.
+          if (m7) return;
           const result = await ctx.api(
             "/v1/sources/" + ctx.csvSource.id + "/file",
           );
@@ -658,12 +726,18 @@ export async function runAcceptance(
       throw error;
     });
   } finally {
+    if (m7 && !results.some((result) => result.name === comparisonName))
+      await ctx.check(comparisonName, () => {
+        throw new Inconclusive(comparisonBlocker);
+      });
     if (users.A && ctx.scope && !config.authOnly) {
       await ctx.check("Observe denial-write outcomes before cleanup", () =>
         steps.inspectCoverage(ctx),
       );
-      for (const id of ctx.sources.keys())
+      for (const id of ctx.sources.keys()) {
+        if (checkedDeletions.has(id)) continue;
         await ctx.check("Cleanup: created source", () => ctx.cleanupSource(id));
+      }
       await ctx.check("Cleanup: fixture database records", () =>
         steps.cleanupCoverage(ctx),
       );
@@ -716,24 +790,39 @@ export async function runAcceptance(
             : ""),
       );
   }
-  const failed = results.filter((result) => !result.pass).length;
+  const inconclusiveChecks = results
+    .filter((result) => result.inconclusive)
+    .map((result) => result.name);
+  const inconclusive = inconclusiveChecks.length;
+  const failed = results.filter(
+    (result) => !result.pass && !result.inconclusive,
+  ).length;
   const manualRequired = ctx.security.attempts.some(
     (attempt) => attempt.needsManual,
   );
-  const pass = failed === 0 && !manualRequired;
+  const status =
+    failed || manualRequired ? "FAIL" : inconclusive ? "INCONCLUSIVE" : "PASS";
+  const pass = status === "PASS";
   emit(
     "Summary | " +
-      (pass ? "PASS" : "FAIL") +
+      status +
       " | " +
       results.length +
       " checks, " +
       failed +
-      " failures; " +
+      (failed === 1 ? " failure; " : " failures; ") +
+      (inconclusive
+        ? inconclusive +
+          " inconclusive (" +
+          inconclusiveChecks.join(", ") +
+          "); "
+        : "") +
       (manualRequired ? "manual reconciliation required; " : "") +
       "test accounts retained.",
   );
   return {
     pass,
+    status,
     results,
     prefix: ctx.prefix,
     manualRequired,

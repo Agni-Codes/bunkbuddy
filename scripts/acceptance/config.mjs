@@ -21,6 +21,7 @@ export function parseArgs(argv) {
     if (seen.has(flag)) throw new SafeError("Duplicate acceptance option.");
     seen.add(flag);
     if (flag === "--auth-only") options.authOnly = true;
+    else if (flag === "--m7") options.m7 = true;
     else if (flag === "--account-a-only") options.accountAOnly = true;
     else if (flag === "--existing-accounts") options.existingAccounts = true;
     else if (flag === "--web-env") {
