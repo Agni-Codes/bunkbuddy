@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check out text files with LF line endings on Windows so fresh checkouts pass Prettier.
+
 - Block server-only Supabase keys before Vite serves or builds the web app and show a safe startup error if the client encounters one.
 
 - Use the same account and sign-in wording across Calendar, Settings and Timetable.
