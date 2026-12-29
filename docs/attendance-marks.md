@@ -1,0 +1,55 @@
+# M4c attendance marks · PR 1 of 6
+
+[D5](../supabase/migrations/202612290001_m4c_attendance_marks.sql) follows M2 and D1 through D4. It adds two tables and two authenticated RPCs. There is no opening balance, seed, automatic attendance tracking, UI change or modification to the legacy per-subject `attendance` table. Do not add those legacy totals to marks.
+
+## Recording a class
+
+1. Resolve the timetable entry for the owner and semester. Require the student to confirm the subject link before marking. A new mark requires a live `subjects` row matching the entry's `subject_id` and nonblank, trimmed, case-insensitive subject code. Keep theory and lab codes separate. The current CSV path provides codes only. A missing code requires user input. Never invent a code or credits.
+2. Use the occurrence's **original** ISO date even for a replacement. Call `m4c_save_attendance(p_entry_id, p_original_date, p_status, p_entry_revision, p_version_revision, p_expected_revision, p_exception_id, p_exception_revision, p_reconcile)`. Omit both exception arguments for a normal class. For a replacement send the displayed reschedule ID and revision. The expected mark revision is 0 on creation and the last read revision for corrections. Omit `p_reconcile` for ordinary saves. It defaults to false.
+3. The server derives identity from `auth.uid()` and locks the owner's semester, entry, version and existing mark before checking eligibility. First marks require an active version and a matching weekday within its half-open teaching range. Today is the date in Asia/Kolkata, independent of client time and the session timezone. A class scheduled today is eligible even before its end time. Check the effective date of a move.
+4. An unmarked class has no row. A mark is `present`, `absent` or `cancelled`. A manual cancelled mark records a correction for an otherwise eligible occurrence. A scheduled cancellation blocks all marking. Entry ID and original date are unique. Repeated saves of the same status at the current revision return the same JSON record. A stale revision raises `40001`. Refresh and review before retrying.
+5. First marks freeze subject, dates, times and positive attendance units. One hour requires one unit and two hours require two units. Correct inconsistent timetable data before marking. Other durations use explicit units. Status corrections have no age limit, including after archiving a version. They retain the original snapshots. Entry or subject changes do not rewrite earlier marks.
+6. An after-write trigger appends the complete mark snapshot with actor, revision and operation (`create`, `correct` or `reconcile`) to `attendance_mark_history` inside the same transaction. A failed audit insert aborts the save. Owner-only SELECT policies protect both tables. Client roles have no direct writes. Triggers reject updates, direct deletes and direct or cascading truncation. Account erasure removes the user's rows. As with any database trigger, a schema owner able to disable or drop it remains trusted.
+
+## Correcting an occurrence
+
+The first mark records both the regular slot and the effective slot. For each, D5 remembers the IDs of overlapping regular classes at the time of review. A later timetable edit that reuses a slot cannot introduce a new historical conflict. Restoring a previously cancelled peer, an incoming replacement, a cancellation of this occurrence or a reviewed closure can still block the save. An entry-specific cancellation applies to its original date. A version-wide closure also blocks incoming classes on the replacement date.
+
+When a move is added, changed or removed, keep the existing mark visible for review and exclude it from totals until resolved. After the owner compares the stored occurrence with the revised one, use the same RPC with `p_reconcile => true`, the reviewed status and current entry, version and mark revisions. Pass the current replacement ID and revision, or null for both after removal. A removed move restores the original regular time captured on first mark. A changed move uses the new replacement time. The server checks calendar eligibility, future dates and conflicts again. Clients cannot supply times, units, subject, actor or owner.
+
+Reconciliation requires an existing mark and an actual schedule change. It increments the revision even if the status stays the same. The mark ID, original date, original regular slot, subject and units never change. All previous effective slots remain in history. A stale request fails with `40001` and requires fresh review.
+
+Use PostgreSQL's default READ COMMITTED isolation. Saves hold a shared lock on the same semester row that D3 approval and D4 re-import lock for update. A waiting save checks the committed calendar in a fresh statement. A waiting approval can exclude a previously saved mark without erasing it. The RPC rejects fixed-snapshot isolation levels to avoid reading pre-approval data after a wait.
+
+## Eligibility and totals
+
+Read `m4c_countable_attendance(p_semester_id)` for totals. Direct reads of `attendance_marks` are for history and editing and may include excluded records. Refresh totals after marks, calendar reviews, withdrawals, re-imports and teaching exceptions.
+
+| Situation                                                                                           | Attendance behavior                                                                                                                                                                   |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Active, owner-reviewed holiday, vacation or closure in this semester                                | Block every affected date, inclusive start and exclusive end.                                                                                                                         |
+| Active, owner-confirmed `exam`                                                                      | Block only a matching subject with a complete overlapping time range. Endpoints that just touch are allowed.                                                                          |
+| Exam period, missing time, unknown subject, unrelated subject, pending candidate or withdrawn event | Allow unless another rule blocks marking.                                                                                                                                             |
+| Cancellation, conflicting teaching effects or conflicting active class slots                        | Block saves. Informational exceptions have no teaching effect.                                                                                                                        |
+| One-time reschedule                                                                                 | Only the replacement can be marked, once. Check its time and date against the calendar. A cancelled replacement is blocked.                                                           |
+| Closure or cancellation added after a mark                                                          | Keep the record and history. Exclude it from totals and prevent edits until resolved. Withdrawal restores eligibility. A changed or removed replacement also requires reconciliation. |
+
+D3/D4 record student review. University verification remains separate. Events have no section, subject ID or timezone. Treat dates and times as local timetable wall time for the Asia/Kolkata deployment. Trim labels and ignore case. Match the frozen subject code first. Only fall back to the nonblank frozen name if no active code matches that label and no other active subject in the owner's semester shares the name. Never infer matches from titles or substrings. Keep classes before and after exams available. The current M4b calendar still displays informational warnings until a later UI PR.
+
+## Remaining work
+
+- **PR 2** adds shared contracts and weighted tests in `packages/core`. Use total present units divided by total present plus absent units, times 100. The owner's initial overall target is 75%. Show no percentage when no units were held. Unmarked, cancelled and blocked classes contribute zero to both sums. Keep the threshold configurable.
+- **PR 3** adds subject confirmation and a repository. Resolve missing or duplicate codes explicitly, including course aliases. Never assign a subject from its title alone.
+- **PR 4** adds **All Present**, **All Absent**, individual Present/Absent corrections and cancellation. Enable manual backfill from the user's first teaching date (7 December 2026 for this semester). Preserve previous choices on stale writes. Offer easy subject, time and duration editing without requiring manual exception management for routine changes. Show automatic holiday and exam restrictions without asking the student to cancel classes.
+- **PR 5** connects Attendance and Overview to the weighted results. Show excluded marks and explain why they were excluded.
+- **PR 6** adds browser and owner-run acceptance coverage. Create a tagged synthetic past occurrence, verify owner reads and corrections, deny the second account access to marks, history and RPCs, and check stale, forged and future writes. Verify scoped cleanup and retained audit evidence. No hosted acceptance is part of PR 1.
+
+## Recovery
+
+The previous app can continue running with D5 installed. Back up before rollout. On a disposable empty database only, run the [D5 rollback](../supabase/rollback/202612290001_m4c_attendance_marks.sql) before D4. It locks both tables and refuses to drop them if either contains data. With real marks, stop new writes, keep D5 and use a corrective migration or a verified backup. Do not erase recorded attendance to make rollback pass.
+
+D5 is pending in draft PR #34. These corrections update the draft and its paired rollback together. M2 and D1–D4 are unchanged. If an earlier D5 was applied separately, stop and prepare a forward migration for that database. Never replay the file over existing tables.
+
+Run `pnpm exec vitest run supabase/tests/attendance-marks.test.ts supabase/tests/attendance-concurrency.test.ts supabase/tests/release-readiness.test.ts`. PGlite uses synthetic identities and a single session. Its lock checks alone cannot establish concurrent behavior.
+
+With a complete local PostgreSQL 15+ server installation and `pg_config` on PATH, the concurrency test creates its own disposable loopback cluster and uses two independent `psql` sessions. It requires PostgreSQL to report a blocking PID before release, then checks approval first, competing first marks and save first. It skips when server tools or bootstrap files are missing. No existing database connection is used. Hosted verification remains a separate owner gate.

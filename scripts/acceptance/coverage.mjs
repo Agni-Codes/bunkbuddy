@@ -6,7 +6,7 @@ import { uploadFile } from "./m7-files.mjs";
 
 // Keep this inventory explicit: adding a user-data table requires reviewing its
 // fixture path, isolation probe and cleanup semantics, not silently skipping it.
-export const TABLES = [
+const stage3Tables = [
   "profiles",
   "semesters",
   "subjects",
@@ -40,11 +40,16 @@ export const TABLES = [
   "calendar_import_actions",
 ];
 
+// D5 marks cannot be erased by an application user. Their probes require
+// an isolated, rollback-capable fixture, never a hosted REST transaction.
+export const attendanceTables = ["attendance_marks", "attendance_mark_history"];
+export const TABLES = [...stage3Tables, ...attendanceTables];
+
 export const SYNC_LIMIT =
   "read-isolation and write-denial only; seeded cross-user read not tested";
 
 const semesterTables = new Set(
-  TABLES.slice(11).filter((t) => t !== "calendar_revisions"),
+  stage3Tables.slice(11).filter((t) => t !== "calendar_revisions"),
 );
 const keyFor = (table) =>
   ({
@@ -61,6 +66,7 @@ const ownerFor = (table) => (table === "profiles" ? "id" : "user_id");
 const idsFor = (ctx, table) => [...(ctx.created.get(table) ?? [])];
 const headers = { Prefer: "return=representation" };
 const compositeKeys = {
+  attendance_mark_history: ["mark_id", "revision"],
   timetable_import_rows: ["batch_id", "row_number"],
   calendar_event_links: ["family_id", "event_id"],
 };
@@ -492,7 +498,10 @@ async function academicFixtures(ctx) {
 
 function scopedQuery(ctx, table) {
   const query = { [ownerFor(table)]: "eq." + ctx.users.A.id };
-  if (semesterTables.has(table)) query.semester_id = "eq." + ctx.scope.semester;
+  if (table === "attendance_mark_history") query.mark_id = "eq." + ctx.mark.id;
+  else if (table === "attendance_marks") query.id = "eq." + ctx.mark.id;
+  else if (semesterTables.has(table))
+    query.semester_id = "eq." + ctx.scope.semester;
   else if (table === "calendar_revisions") {
     const records = [
       "academic_sections",
@@ -512,7 +521,7 @@ function scopedQuery(ctx, table) {
 }
 
 async function discover(ctx) {
-  for (const table of TABLES.slice(11)) {
+  for (const table of stage3Tables.slice(11)) {
     const inspected = await ctx.check(
       "Discover run-owned " + table,
       async () => {
@@ -556,6 +565,15 @@ function manualPlanned(ctx, table, reason) {
 }
 
 function forgedInsert(ctx, table, sample) {
+  if (table === "attendance_mark_history")
+    return { ...sample, revision: ctx.mark.revision + 1 };
+  if (table === "attendance_marks")
+    return {
+      ...sample,
+      id: randomUUID(),
+      original_date: ctx.occurrence.previous,
+      effective_date: ctx.occurrence.previous,
+    };
   const body =
     table === "profiles"
       ? {
@@ -603,8 +621,224 @@ export async function runCoverage(ctx) {
       }
     },
   );
-  for (const table of TABLES) {
+  await probeTables(ctx, stage3Tables);
+  if (ctx.attendanceFixture) await runAttendanceCoverage(ctx);
+  else
+    ctx.write(
+      "LIMIT attendance_marks and attendance_mark_history: local rollback fixture only. Hosted D5 isolation is unverified.",
+    );
+}
+
+// The fixture supplies an isolated transaction and a linked past class. Only
+// its own client is used for D5. Never fall back to the persistent run client.
+export async function runAttendanceCoverage(parent) {
+  const fixture = parent.attendanceFixture;
+  const firstAttempt = parent.security.attempts.length;
+  try {
+    const { occurrence, rpc, rest } = await fixture.begin();
+    const ctx = { ...parent, occurrence, rpc, rest, databaseProbes: [] };
+    // Keep rollback-only attempts out of the regular REST cleanup ledger.
+    fixture.probes = ctx.databaseProbes;
+    const saveMark = (user, status, revision, date = occurrence.date) =>
+      ctx.rpc(
+        "m4c_save_attendance",
+        {
+          p_entry_id: occurrence.entry,
+          p_original_date: date,
+          p_entry_revision: occurrence.entryRevision,
+          p_version_revision: occurrence.versionRevision,
+          p_status: status,
+          p_expected_revision: revision,
+        },
+        user,
+      );
+    const totals = (user) =>
+      ctx.rpc(
+        "m4c_countable_attendance",
+        { p_semester_id: occurrence.semester },
+        user,
+      );
+    const owner = ctx.users.A.id;
+    const snapshots = [];
+    const ready = await ctx.check(
+      "D5 owner creates and corrects through authenticated RPC",
+      async () => {
+        for (const status of ["present", "absent"]) {
+          const mark = ok(
+            ctx,
+            await saveMark("A", status, snapshots.length),
+            "Attendance RPC failed",
+          );
+          ctx.assert(
+            mark?.id &&
+              mark.user_id === owner &&
+              mark.entry_id === occurrence.entry &&
+              mark.semester_id === occurrence.semester &&
+              mark.subject_id === occurrence.subject &&
+              mark.original_date === occurrence.date &&
+              mark.units_snapshot === occurrence.units &&
+              mark.revision === snapshots.length + 1 &&
+              mark.status === status &&
+              (!snapshots.length || mark.id === snapshots[0].id),
+            "Unexpected attendance snapshot",
+          );
+          snapshots.push(globalThis.structuredClone(mark));
+        }
+        ctx.mark = snapshots[1];
+      },
+    );
+    if (!ready) return;
+    const controls = {};
+    let historyBaseline;
+    async function verifyOwner() {
+      const marks = await rows(
+        ctx,
+        "attendance_marks",
+        scopedQuery(ctx, "attendance_marks"),
+      );
+      const audit = await rows(
+        ctx,
+        "attendance_mark_history",
+        scopedQuery(ctx, "attendance_mark_history"),
+      );
+      const counted = ok(ctx, await totals("A"), "Owner totals read failed");
+      ctx.assert(
+        sameRows(marks, [ctx.mark]) &&
+          Array.isArray(counted) &&
+          sameRows(counted, marks),
+        "Owner mark or countable attendance changed",
+      );
+      ctx.assert(
+        audit.length === 2 &&
+          (!historyBaseline || sameRows(audit, historyBaseline)) &&
+          snapshots.every((snapshot, index) =>
+            audit.some(
+              (row) =>
+                row.mark_id === ctx.mark.id &&
+                row.user_id === owner &&
+                row.actor_id === owner &&
+                row.revision === index + 1 &&
+                row.operation === (index ? "correct" : "create") &&
+                canonical(row.snapshot) === canonical(snapshot),
+            ),
+          ),
+        "Invalid or changed attendance history",
+      );
+      historyBaseline ??= globalThis.structuredClone(audit);
+      controls.attendance_marks = marks[0];
+      controls.attendance_mark_history = audit.find(
+        (row) => row.revision === 1,
+      );
+    }
+    if (
+      !(await ctx.check(
+        "D5 owner reads mark and immutable revisions",
+        verifyOwner,
+      ))
+    )
+      return;
+    await probeTables(ctx, attendanceTables);
+    await ctx.check(
+      "D5 B cannot read A through countable attendance",
+      async () => {
+        const data = ok(
+          ctx,
+          await totals("B"),
+          "Attendance totals request failed",
+        );
+        ctx.assert(
+          Array.isArray(data) && !data.length,
+          "Cross-user totals exposed attendance",
+        );
+      },
+    );
+    async function deniedWrite(table, operation, identity, request) {
+      const attempt = ctx.security.reserve({
+        kind: "row",
+        table,
+        operation,
+        identity,
+      });
+      const response = await request();
+      if (response.ok) ctx.security.allowed(attempt);
+      else if (nonwrite(response)) ctx.security.denied(attempt);
+      ctx.assert(
+        !response.ok && response.data?.code === "42501",
+        "Expected an authorization denial",
+      );
+    }
+    await ctx.check(
+      "D5 B cannot mark A's other occurrence through the save RPC",
+      () =>
+        deniedWrite(
+          "attendance_marks",
+          "INSERT",
+          { entry_id: occurrence.entry, original_date: occurrence.previous },
+          () => saveMark("B", "present", 0, occurrence.previous),
+        ),
+    );
+    await ctx.check("D5 B cannot correct A through the save RPC", () =>
+      deniedWrite("attendance_marks", "UPDATE", { id: ctx.mark.id }, () =>
+        saveMark("B", "present", 2),
+      ),
+    );
+    for (const table of attendanceTables) {
+      const sample = controls[table];
+      for (const user of ["A", "B"]) {
+        const identity = identityFor(table, sample);
+        const query = { ...identityQuery(identity), user_id: "eq." + owner };
+        await ctx.check("D5 " + user + " " + table + " DELETE denial", () =>
+          deniedWrite(table, "DELETE", identity, () =>
+            ctx.rest(table, { user, method: "DELETE", headers, query }),
+          ),
+        );
+        if (user === "A") {
+          const body = forgedInsert(ctx, table, sample);
+          await ctx.check("D5 A " + table + " INSERT denial", () =>
+            deniedWrite(table, "INSERT", identityFor(table, body), () =>
+              ctx.rest(table, { user, method: "POST", headers, body }),
+            ),
+          );
+          await ctx.check("D5 A " + table + " UPDATE denial", () =>
+            deniedWrite(table, "UPDATE", identity, () =>
+              ctx.rest(table, {
+                user,
+                method: "PATCH",
+                headers,
+                query,
+                body:
+                  table === "attendance_marks"
+                    ? { status: "present" }
+                    : { snapshot: {} },
+              }),
+            ),
+          );
+        }
+      }
+    }
+    await ctx.check("D5 owner state unchanged after denials", verifyOwner);
+  } finally {
+    await parent.check("D5 rollback restores the pre-run state", async () => {
+      await fixture.rollback();
+      parent.assert(
+        await fixture.unchanged(),
+        "D5 fixture cleanup could not be verified",
+      );
+      // Rollback clears local cleanup obligations, never recorded failures.
+      for (const attempt of parent.security.attempts.slice(firstAttempt))
+        if (
+          attendanceTables.includes(attempt.resource.table) &&
+          attempt.needsManual
+        )
+          parent.security.resolved(attempt);
+    });
+  }
+}
+
+async function probeTables(ctx, tables) {
+  for (const table of tables) {
     const sync = table.startsWith("sync_");
+    const strictDenial = sync || attendanceTables.includes(table);
     const query = scopedQuery(ctx, table);
     let own;
     await ctx.check("Database " + table + " read isolation", async () => {
@@ -704,20 +938,27 @@ export async function runCoverage(ctx) {
         method: "PATCH",
         query: updateQuery,
         headers,
-        body: { [ownerFor(table)]: ctx.users.A.id },
+        body:
+          table === "attendance_marks"
+            ? { status: "present" }
+            : table === "attendance_mark_history"
+              ? { snapshot: {} }
+              : { [ownerFor(table)]: ctx.users.A.id },
       });
       const denied = !update.ok && update.data?.code === "42501";
       const invisible =
         update.ok && Array.isArray(update.data) && update.data.length === 0;
-      if (update.ok && (sync || !invisible)) ctx.security.allowed(attempt);
+      if (update.ok && (strictDenial || !invisible))
+        ctx.security.allowed(attempt);
       else if (nonwrite(update)) ctx.security.denied(attempt);
       const unchanged = sameRows(await rows(ctx, table, updateQuery), baseline);
       if (!unchanged) ctx.security.allowed(attempt);
-      if (invisible && unchanged && !sync) ctx.security.resolved(attempt);
+      if (invisible && unchanged && !strictDenial)
+        ctx.security.resolved(attempt);
       if (table === "profiles" && unchanged && update.ok)
         ctx.security.resolved(attempt);
       ctx.assert(
-        denied || (!sync && invisible && unchanged),
+        denied || (!strictDenial && invisible && unchanged),
         "Cross-user update was not denied",
       );
       ctx.assert(unchanged, "Cross-user update changed owner data");

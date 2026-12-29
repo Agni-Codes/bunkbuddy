@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add D5 for manual attendance by scheduled class, including owner-only history, revision checks and automatic exclusions for reviewed closures and matching exam times. See the [M4c contract and rollback](docs/attendance-marks.md). The dashboard and marking controls are planned separately.
+  - Protect history from truncation, support reviewed reschedule corrections, preserve historical slots, prioritize exam codes, scope cancellations to occurrences and coordinate saves with calendar approvals.
+  - Cover all 33 application tables in the acceptance inventory. Test D5 mark and history isolation with synthetic accounts in a local transaction that rolls back after each run.
+
 - Check out text files with LF line endings on Windows so fresh checkouts pass Prettier.
 
 - Block server-only Supabase keys before Vite serves or builds the web app and show a safe startup error if the client encounters one.
