@@ -8,23 +8,35 @@ const migrations = [
   "202612060002_m4b_sources_csv.sql",
   "202612060003_m4b_calendar_review.sql",
   "202612070001_m4b_calendar_reimport.sql",
+  "202612290001_m4c_attendance_marks.sql",
 ];
 beforeAll(async () => {
   db = await createP5Database(false);
+  await db.exec(
+    await readFile(
+      new URL("../migrations/" + migrations.at(-1), import.meta.url),
+      "utf8",
+    ),
+  );
 }, 30_000);
 afterAll(async () => {
   await db?.close();
 });
-test("all twenty M4b tables enable RLS and expose no direct authenticated mutations", async () => {
+test("all M4b and M4c tables enable RLS and expose no direct authenticated mutations", async () => {
   const tables = await db.query<{
     name: string;
     rls: boolean;
     read: boolean;
     write: boolean;
   }>(
-    "select c.relname name,c.relrowsecurity rls,has_table_privilege('authenticated',c.oid,'SELECT') read,has_table_privilege('authenticated',c.oid,'INSERT,UPDATE,DELETE') write from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind='r' and (c.relname like 'timetable_%' or c.relname like 'calendar_%' or c.relname in ('academic_sections','academic_sources','extraction_runs','event_candidates','academic_events','event_evidence','academic_review_actions','academic_event_history'))",
+    `select c.relname name,c.relrowsecurity rls,has_table_privilege('authenticated',c.oid,'SELECT') read,
+       has_table_privilege('authenticated',c.oid,'INSERT,UPDATE,DELETE,TRUNCATE') write
+     from pg_class c join pg_namespace n on n.oid=c.relnamespace
+     where n.nspname='public' and c.relkind='r' and (c.relname like 'timetable_%' or c.relname like 'calendar_%'
+       or c.relname in ('academic_sections','academic_sources','extraction_runs','event_candidates','academic_events',
+       'event_evidence','academic_review_actions','academic_event_history','attendance_marks','attendance_mark_history'))`,
   );
-  expect(tables.rows).toHaveLength(20);
+  expect(tables.rows).toHaveLength(22);
   for (const row of tables.rows)
     expect(row, row.name).toMatchObject({
       rls: true,
@@ -39,7 +51,7 @@ test("security-definer functions pin search_path and deny anonymous execution ex
     anon: boolean;
     authenticated: boolean;
   }>(
-    "select p.proname name,coalesce(p.proconfig,'{}') @> array['search_path=\"\"'] hardened,has_function_privilege('anon',p.oid,'EXECUTE') anon,has_function_privilege('authenticated',p.oid,'EXECUTE') authenticated from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname like 'm4b_%' and p.prosecdef",
+    "select p.proname name,coalesce(p.proconfig,'{}') @> array['search_path=\"\"'] hardened,has_function_privilege('anon',p.oid,'EXECUTE') anon,has_function_privilege('authenticated',p.oid,'EXECUTE') authenticated from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and (p.proname like 'm4b_%' or p.proname like 'm4c_%') and p.prosecdef",
   );
   expect(functions.rows.length).toBeGreaterThan(20);
   for (const row of functions.rows) {
@@ -50,6 +62,8 @@ test("security-definer functions pin search_path and deny anonymous execution ex
         "m4b_can_read_source",
         "m4b_save_timetable",
         "m4b_timetable_warnings",
+        "m4c_save_attendance",
+        "m4c_countable_attendance",
       ].includes(row.name),
     );
   }
@@ -93,7 +107,7 @@ test("raw migration replay fails safely; version tracking is required instead of
     ).toHaveLength(0);
   }
 });
-test("empty disposable databases reverse D4 to D1 then rebuild without changing M2", async () => {
+test("empty disposable databases reverse D5 to D1 then rebuild without changing M2", async () => {
   for (const name of [...migrations].reverse())
     await db.exec(
       await readFile(new URL("../rollback/" + name, import.meta.url), "utf8"),
@@ -112,7 +126,7 @@ test("empty disposable databases reverse D4 to D1 then rebuild without changing 
   expect(
     (
       await db.query<{ present: boolean }>(
-        "select to_regclass('public.calendar_reimports') is not null present",
+        "select to_regclass('public.calendar_reimports') is not null and to_regclass('public.attendance_marks') is not null present",
       )
     ).rows[0].present,
   ).toBe(true);
