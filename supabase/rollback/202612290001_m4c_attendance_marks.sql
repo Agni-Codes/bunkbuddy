@@ -8,11 +8,13 @@ begin
   end if;
 end;
 $$;
-drop function public.m4c_save_attendance(uuid,date,text,integer,integer,integer,uuid,integer);
+drop function public.m4c_save_attendance(uuid,date,text,integer,integer,integer,uuid,integer,boolean);
 drop function public.m4c_countable_attendance(uuid);
+drop function public.m4c_slot_peers(public.attendance_marks);
 drop function public.m4c_block_reason(public.attendance_marks);
 drop function public.m4c_effects(uuid,uuid,date);
 drop trigger m4c_history_immutable on public.attendance_mark_history;
+drop trigger m4c_history_no_truncate on public.attendance_mark_history;
 drop trigger m4c_mark_history on public.attendance_marks;
 drop function public.m4c_guard_history();
 drop function public.m4c_record_mark();

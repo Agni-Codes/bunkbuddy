@@ -228,7 +228,7 @@ test("all D5 routines pin the search path and only the two public RPCs are calla
       has_function_privilege('anon',p.oid,'execute') anon,has_function_privilege('service_role',p.oid,'execute') service,
       proconfig @> array['search_path=""'] safe,prosecdef definer
     from pg_proc p where pronamespace='public'::regnamespace and proname like 'm4c_%'`);
-  expect(result.rows).toHaveLength(6);
+  expect(result.rows).toHaveLength(7);
   for (const row of result.rows) {
     const rpc = ["m4c_save_attendance", "m4c_countable_attendance"].includes(
       row.name,
@@ -349,6 +349,35 @@ test("rejects future, non-finite, off-day, invalid statuses, null and stale revi
   expect(await history()).toEqual([]);
 });
 
+test("D5 locks the review semester before eligibility on both save paths (single session)", async () => {
+  const { rows } = await db.query<{ name: string; body: string }>(`
+    select proname name, prosrc body from pg_proc where pronamespace='public'::regnamespace
+    and proname in ('m4b_p4_review_candidates','m4b_reimport_review','m4c_save_attendance')`);
+  expect(rows).toHaveLength(3);
+  for (const { name, body } of rows) {
+    if (name !== "m4c_save_attendance") {
+      expect(body).toMatch(
+        /from public\.semesters where id=\w+\.semester_id and user_id=p_owner for update/i,
+      );
+      continue;
+    }
+    const lock = body.indexOf("for share of sem;");
+    expect(lock).toBeGreaterThan(0);
+    expect(body.slice(0, lock)).toMatch(
+      /from public\.semesters sem[\s\S]+t\.semester_id = sem\.id[\s\S]+sem\.user_id = uid and t\.id = p_entry_id/,
+    );
+    expect(lock).toBeLessThan(body.indexOf("select * into mark"));
+    expect(lock).toBeLessThan(body.indexOf("public.m4c_block_reason(mark)"));
+  }
+  await save();
+  expect(
+    (
+      await db.query(`select mode from pg_locks where pid=pg_backend_pid()
+    and relation='public.semesters'::regclass and mode='RowShareLock' and granted`)
+    ).rows,
+  ).toHaveLength(1);
+});
+
 test("one row per original date, including retries and competing revisions", async () => {
   await save();
   await rejects(() => save(), "40001");
@@ -372,6 +401,16 @@ test("one row per original date, including retries and competing revisions", asy
 test("audit failure rolls back the mark, and existing history cannot be edited or deleted", async () => {
   await save();
   await db.exec("reset role");
+  await rejects(
+    () => db.exec("truncate public.attendance_mark_history"),
+    "55000",
+    /immutable/,
+  );
+  await rejects(
+    () => db.exec("truncate public.attendance_marks cascade"),
+    "55000",
+    /immutable/,
+  );
   await rejects(
     () => db.exec("delete from public.attendance_mark_history"),
     "55000",
@@ -507,6 +546,31 @@ test("matching by unambiguous subject name works, ambiguous names do not cancel 
   expect(await countable()).toHaveLength(1);
 });
 
+test("an exact exam code wins over a different subject's name in the same semester", async () => {
+  const theory = randomUUID();
+  await fixture(
+    "insert into public.subjects(id,user_id,semester_id,code,name,credits) values($1,$2,$3,'TH1',' lab1 ',1)",
+    [theory, alice, semester],
+  );
+  await addEvent("exam", " LAB1 ", "10:00", "12:00");
+  await rejects(() => save(), "22023", /calendar/);
+  await fixture(
+    "update public.timetable_entries set subject_id=$1,subject_code='TH1'",
+    [theory],
+  );
+  expect(await save({ p_entry_revision: 2 })).toMatchObject({
+    subject_id: theory,
+  });
+  expect(await countable()).toHaveLength(1);
+});
+
+test("empty exam names and blank labels never identify a subject", async () => {
+  await fixture("update public.subjects set name='   ' where id=$1", [subject]);
+  await addEvent("exam", " ", "10:00", "12:00");
+  await save();
+  expect(await countable()).toHaveLength(1);
+});
+
 async function moveClass(from: string, to: string) {
   const id = randomUUID();
   await fixture(
@@ -557,6 +621,21 @@ test("cancellation on a replacement day prevents marking the moved class", async
     [alice, semester, section, version],
   );
   await rejects(() => save(moved), "22023", /Cancelled replacement/);
+});
+
+test("a cancelled regular occurrence leaves another week's incoming replacement eligible", async () => {
+  const moved = await moveClass(prior, day);
+  await fixture(
+    `insert into public.timetable_exceptions(user_id,semester_id,section_id,version_id,entry_id,
+      kind,recurrence_mode,starts_on,ends_on_exclusive,teaching_effect,reason)
+    values($1,$2,$3,$4,$5,'cancellation','once',${date},${date}+1,'cancel','Regular class only')`,
+    [alice, semester, section, version, entry],
+  );
+  await rejects(() => save(), "22023", /Cancelled class/);
+  await save(moved);
+  expect(await countable()).toHaveLength(1);
+  await save({ ...moved, p_expected_revision: 1, p_status: "absent" });
+  expect(await countable()).toEqual([{ status: "absent", units_snapshot: 2 }]);
 });
 
 test("recurring cancellations respect cadence, information only exceptions and overlapping effects", async () => {
@@ -711,6 +790,179 @@ test("historical correction keeps the first subject when the timetable is relink
   expect(await save({ p_entry_revision: 2 })).toMatchObject({
     subject_id: theory,
     subject_code: "THEORY1",
+  });
+});
+
+test("reusing a former regular slot cannot lock a past mark or weaken checks on new marks", async () => {
+  await save({ p_original_date: prior });
+  await fixture(
+    "update public.timetable_entries set starts_at='13:00', ends_at='15:00'",
+  );
+  await db.exec("reset role");
+  await addEntry(randomUUID());
+  await addEntry(randomUUID(), weekday, "14:00", "16:00");
+  await p3Login(db, alice);
+  await rejects(() => save({ p_entry_revision: 2 }), "22023", /overlap/);
+  expect(
+    await save({
+      p_original_date: prior,
+      p_entry_revision: 2,
+      p_expected_revision: 1,
+      p_status: "absent",
+    }),
+  ).toMatchObject({ starts_at: "10:00:00", ends_at: "12:00:00", revision: 2 });
+});
+
+test("a conflicting original peer becoming uncancelled still blocks correction", async () => {
+  const peer = randomUUID();
+  await db.exec("reset role");
+  await addEntry(peer);
+  await fixture(
+    `insert into public.timetable_exceptions(user_id,semester_id,section_id,version_id,entry_id,
+      kind,recurrence_mode,starts_on,ends_on_exclusive,teaching_effect,reason)
+    values($1,$2,$3,$4,$5,'cancellation','once',${date},${date}+1,'cancel','Other slot')`,
+    [alice, semester, section, version, peer],
+  );
+  await save();
+  await fixture("update public.timetable_exceptions set deleted_at=now()");
+  await rejects(
+    () => save({ p_expected_revision: 1, p_status: "absent" }),
+    "22023",
+    /overlap/,
+  );
+});
+
+test("reconciliation is explicit, owner-only and audited even without a status change", async () => {
+  const moved = await moveClass(prior, day);
+  await rejects(() => save({ ...moved, p_reconcile: true }), "22023");
+  await save(moved);
+  const review = { ...moved, p_reconcile: true, p_expected_revision: 1 };
+  await rejects(() => save(review), "22023", /No changed/);
+  await fixture(
+    "update public.timetable_exceptions set replacement_starts_at='15:00',replacement_ends_at='17:00'",
+  );
+  await rejects(() => save(review), "40001");
+  const current = { ...review, p_exception_revision: 2 };
+  await p3Login(db, bob);
+  await rejects(() => save(current), "42501");
+  await p3Login(db, alice);
+  await rejects(() => save({ ...current, p_version_revision: 2 }), "40001");
+  await rejects(
+    () => save({ ...current, p_exception_id: randomUUID() }),
+    "40001",
+  );
+  await rejects(
+    () => save({ ...current, p_reconcile: false }),
+    "22023",
+    /review/,
+  );
+  expect(await save(current)).toMatchObject({
+    revision: 2,
+    starts_at: "15:00:00",
+    exception_revision: 2,
+  });
+  await rejects(() => save(current), "40001");
+  await save({
+    ...current,
+    p_expected_revision: 2,
+    p_reconcile: false,
+    p_status: "absent",
+  });
+  expect(await countable()).toEqual([{ status: "absent", units_snapshot: 2 }]);
+
+  // Removing a move restores the first regular slot, even after editing the weekly timetable.
+  await fixture("update public.timetable_exceptions set deleted_at=now()");
+  await fixture(
+    "update public.timetable_entries set starts_at='08:00',ends_at='09:00',attendance_units=1,subject_id=null",
+  );
+  await db.exec("reset role");
+  await addEntry(randomUUID());
+  await p3Login(db, alice);
+  const undo = {
+    p_original_date: prior,
+    p_reconcile: true,
+    p_expected_revision: 3,
+    p_status: "absent",
+  };
+  await rejects(() => save(undo), "40001");
+  expect(await save({ ...undo, p_entry_revision: 2 })).toMatchObject({
+    revision: 4,
+    original_date: prior,
+    effective_date: prior,
+    starts_at: "10:00:00",
+    ends_at: "12:00:00",
+    exception_id: null,
+    exception_revision: null,
+    units_snapshot: 2,
+    subject_id: subject,
+  });
+  await save({
+    p_original_date: prior,
+    p_entry_revision: 2,
+    p_expected_revision: 4,
+  });
+  expect(await countable()).toEqual([{ status: "present", units_snapshot: 2 }]);
+  expect(
+    (
+      await db.query(`select operation,snapshot->>'starts_at' as start_time,
+    snapshot->>'subject_id' as subject_id,snapshot->>'units_snapshot' units,actor_id
+    from public.attendance_mark_history order by revision`)
+    ).rows,
+  ).toEqual(
+    [
+      ["create", "13:00:00"],
+      ["reconcile", "15:00:00"],
+      ["correct", "15:00:00"],
+      ["reconcile", "10:00:00"],
+      ["correct", "10:00:00"],
+    ].map(([operation, start_time]) => ({
+      operation,
+      start_time,
+      subject_id: subject,
+      units: "2",
+      actor_id: alice,
+    })),
+  );
+});
+
+test("reconciliation rejects future dates, overlapping slots, reviewed closures and failed audit writes", async () => {
+  await save({ p_original_date: prior });
+  const moved = await moveClass(prior, tomorrow);
+  const review = { ...moved, p_reconcile: true, p_expected_revision: 1 };
+  await rejects(() => save(review), "22023", /Future/);
+  await fixture(
+    "update public.timetable_exceptions set replacement_on=$1,replacement_starts_at='11:00'",
+    [day],
+  );
+  await rejects(
+    () => save({ ...review, p_exception_revision: 2 }),
+    "22023",
+    /overlap/,
+  );
+  await fixture(
+    "update public.timetable_exceptions set replacement_starts_at='13:00'",
+  );
+  const current = { ...review, p_exception_revision: 3 };
+  await addEvent("holiday");
+  await rejects(() => save(current), "22023", /calendar/);
+  await fixture(
+    "update public.academic_events set calendar_status='withdrawn'",
+  );
+  await db.exec(
+    "reset role; alter table public.attendance_mark_history add constraint no_review check (operation <> 'reconcile')",
+  );
+  await p3Login(db, alice);
+  await rejects(() => save(current), "23514");
+  expect(await history()).toHaveLength(1);
+  expect(await countable()).toEqual([]);
+  await db.exec(
+    "reset role; alter table public.attendance_mark_history drop constraint no_review",
+  );
+  await p3Login(db, alice);
+  expect(await save(current)).toMatchObject({
+    revision: 2,
+    effective_date: day,
+    exception_id: moved.p_exception_id,
   });
 });
 
