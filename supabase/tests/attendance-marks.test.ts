@@ -215,6 +215,174 @@ test("no client writes, foreign reads, foreign RPCs or anonymous execution", asy
   expect(await history()).toHaveLength(1);
 });
 
+test("acceptance probes exercise authenticated D5 RPCs and RLS, then roll back both tables", async () => {
+  // Run the same acceptance checks against this suite's existing in-memory fixture.
+  const scripts = "../../scripts/acceptance/";
+  const { runAttendanceCoverage } = await import(scripts + "coverage.mjs");
+  const { createWriteAudit } = await import(scripts + "security.mjs");
+  const users = { A: { id: alice }, B: { id: bob } };
+  type User = keyof typeof users;
+  const checks: string[] = [];
+  const failures: string[] = [];
+  const security = createWriteAudit({
+    prefix: "acceptance-" + randomUUID(),
+    write() {},
+    recordFailure(name: string) {
+      failures.push(name);
+    },
+  });
+  // A rejected request must not abort later probes or the outer test transaction.
+  async function request(user: User, work: () => Promise<unknown>) {
+    await p3Login(db, users[user].id);
+    await db.exec("savepoint probe");
+    try {
+      return { ok: true, data: await work() };
+    } catch (error) {
+      await db.exec("rollback to probe");
+      if ((error as { code?: string }).code !== "42501") throw error;
+      return { ok: false, data: { code: "42501" } };
+    } finally {
+      await db.exec("release probe");
+    }
+  }
+  const previous = (
+    await db.query<{ d: string }>(`select (${date}-14)::text d`)
+  ).rows[0].d;
+  await runAttendanceCoverage({
+    users,
+    security,
+    assert(condition: unknown, reason: string) {
+      expect(condition, reason).toBeTruthy();
+    },
+    async check(name: string, work: () => Promise<void>) {
+      await work();
+      checks.push(name);
+      return true;
+    },
+    attendanceFixture: {
+      async begin() {
+        await db.exec("savepoint attendance_fixture");
+        return {
+          occurrence: {
+            entry,
+            semester,
+            subject,
+            entryRevision: 1,
+            versionRevision: 1,
+            units: 2,
+            date: prior,
+            previous,
+          },
+          rpc(name: string, args: Record<string, unknown>, user: User) {
+            return request(user, async () => {
+              if (name === "m4c_save_attendance") return p3Rpc(db, name, args);
+              expect(name).toBe("m4c_countable_attendance");
+              return (
+                await db.query<{ mark: unknown }>(
+                  "select to_jsonb(m) mark from public.m4c_countable_attendance($1) m",
+                  [args.p_semester_id],
+                )
+              ).rows.map((r) => r.mark);
+            });
+          },
+          rest(
+            table: string,
+            {
+              user,
+              method = "GET",
+              query = {},
+              body,
+            }: {
+              user: User;
+              method?: string;
+              query?: Record<string, string>;
+              body?: Record<string, unknown>;
+            },
+          ) {
+            return request(user, async () => {
+              if (
+                table !== "attendance_marks" &&
+                table !== "attendance_mark_history"
+              )
+                throw new Error("Unknown D5 table");
+              const target = "public." + table;
+              if (method === "POST")
+                return db.query(
+                  "insert into " +
+                    target +
+                    " select * from jsonb_populate_record(null::" +
+                    target +
+                    ",$1)",
+                  [JSON.stringify(body)],
+                );
+              const values: unknown[] = [];
+              const where = Object.entries(query)
+                .filter(([k]) => k !== "select")
+                .map(([k, v]) => {
+                  if (
+                    !["user_id", "id", "mark_id", "revision"].includes(k) ||
+                    !v.startsWith("eq.")
+                  )
+                    throw new Error("Unexpected D5 filter");
+                  return k + "=$" + values.push(v.slice(3));
+                })
+                .join(" and ");
+              if (method === "PATCH") {
+                const change =
+                  table === "attendance_marks" ? "status" : "snapshot";
+                const value =
+                  change === "snapshot"
+                    ? JSON.stringify(body?.snapshot)
+                    : body?.status;
+                return db.query(
+                  "update " +
+                    target +
+                    " set " +
+                    change +
+                    "=$" +
+                    values.push(value) +
+                    " where " +
+                    where,
+                  values,
+                );
+              }
+              if (method === "DELETE")
+                return db.query(
+                  "delete from " + target + " where " + where,
+                  values,
+                );
+              expect(method).toBe("GET");
+              return (
+                await db.query<{ row: unknown }>(
+                  "select to_jsonb(t) as row from " +
+                    target +
+                    " t where " +
+                    where,
+                  values,
+                )
+              ).rows.map((r) => r.row);
+            });
+          },
+        };
+      },
+      async rollback() {
+        await db.exec(
+          "rollback to attendance_fixture; release attendance_fixture; reset role",
+        );
+      },
+      async unchanged() {
+        return (
+          (await db.query("select * from public.attendance_marks")).rows
+            .length === 0 && (await history()).length === 0
+        );
+      },
+    },
+  });
+  expect(checks).toHaveLength(21);
+  expect(failures).toEqual([]);
+  expect(security.report()).toEqual([]);
+});
+
 test("all D5 routines pin the search path and only the two public RPCs are callable", async () => {
   const result = await db.query<{
     name: string;

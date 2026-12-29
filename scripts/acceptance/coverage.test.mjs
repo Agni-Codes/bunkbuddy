@@ -1,9 +1,12 @@
 import { test } from "node:test";
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { URL } from "node:url";
 import {
   TABLES,
+  attendanceTables,
+  runAttendanceCoverage,
   SYNC_LIMIT,
   prepareCoverage,
   runCoverage,
@@ -80,7 +83,7 @@ function context(overrides = {}) {
   return { ctx, results, output, calls };
 }
 
-test("31-table coverage inventory matches all five migration table declarations", async () => {
+test("33-table coverage inventory matches all six migration table declarations", async () => {
   const dir = new URL("../../supabase/migrations/", import.meta.url);
   const migrations = (await readdir(dir)).filter((file) =>
     file.endsWith(".sql"),
@@ -91,8 +94,17 @@ test("31-table coverage inventory matches all five migration table declarations"
       /create table public\.(\w+)/gi,
     ))
       expected.add(match[1]);
-  assert.equal(migrations.length, 5);
-  assert.equal(TABLES.length, 31);
+  assert.equal(migrations.length, 6);
+  assert.equal(new Set(migrations.map((file) => file.split("_")[0])).size, 6);
+  assert.equal(
+    migrations.sort().at(-1),
+    "202612290001_m4c_attendance_marks.sql",
+  );
+  assert.equal(TABLES.length, 33);
+  assert.deepEqual(attendanceTables, [
+    "attendance_marks",
+    "attendance_mark_history",
+  ]);
   assert.equal(new Set(TABLES).size, TABLES.length);
   assert.deepEqual(new Set(TABLES), expected);
 });
@@ -111,6 +123,10 @@ test("all seeded reads need a positive control; both sync limits are explicit", 
   await runCoverage(ctx);
   assert.equal(results.length, 93);
   assert.ok(results.every((r) => r.pass));
+  assert.ok(
+    output.some((line) => line.includes("Hosted D5 isolation is unverified")),
+  );
+  assert.ok(!calls.some((call) => attendanceTables.includes(call.table)));
   for (const table of ["sync_runs", "sync_snapshots"]) {
     assert.ok(output.includes("LIMIT " + table + ": " + SYNC_LIMIT));
     assert.equal(
@@ -173,8 +189,136 @@ test("retained inventory refuses ordinary live fixture leftovers", async () => {
   await assert.rejects(retainedCoverage(ctx), /Retained fixture inventory/);
 });
 
+// Stateful local transport. The fixture can only mutate an isolated copy.
+// Include pre-existing rows for A so a broad read or destructive cleanup fails.
+function attendanceFixture(ctx) {
+  const owner = ctx.users.A.id;
+  const occurrence = {
+    entry: randomUUID(),
+    subject: randomUUID(),
+    semester: randomUUID(),
+    entryRevision: 3,
+    versionRevision: 2,
+    units: 2,
+    date: "2020-01-13",
+    previous: "2020-01-06",
+  };
+  const existing = {
+    attendance_marks: [
+      {
+        id: "existing",
+        user_id: owner,
+        semester_id: "other",
+        status: "present",
+      },
+    ],
+    attendance_mark_history: [
+      { mark_id: "existing", user_id: owner, revision: 1 },
+    ],
+  };
+  const initial = globalThis.structuredClone(existing);
+  const calls = [];
+  let state;
+  const ok = (data) => ({ ok: true, data: globalThis.structuredClone(data) });
+  const error = (code) => ({ ok: false, data: { code } });
+  const fixture = {
+    calls,
+    occurrence,
+    begin() {
+      assert.equal(state, undefined);
+      state = globalThis.structuredClone(existing);
+      return fixture;
+    },
+    rollback() {
+      state = undefined;
+    },
+    unchanged() {
+      assert.deepEqual(existing, initial);
+      return state === undefined;
+    },
+    rpc(name, args, user) {
+      calls.push({ name, args, user });
+      const uid = ctx.users[user].id;
+      if (name === "m4c_countable_attendance")
+        return ok(
+          state.attendance_marks.filter(
+            (m) =>
+              m.user_id === uid &&
+              m.semester_id === args.p_semester_id &&
+              m.status !== "cancelled",
+          ),
+        );
+      assert.equal(name, "m4c_save_attendance");
+      assert.deepEqual(Object.keys(args).sort(), [
+        "p_entry_id",
+        "p_entry_revision",
+        "p_expected_revision",
+        "p_original_date",
+        "p_status",
+        "p_version_revision",
+      ]);
+      if (uid !== owner || args.p_entry_id !== occurrence.entry)
+        return error("42501");
+      const mark = state.attendance_marks.find(
+        (m) =>
+          m.entry_id === occurrence.entry &&
+          m.original_date === args.p_original_date,
+      );
+      if (
+        args.p_expected_revision !== (mark?.revision ?? 0) ||
+        args.p_entry_revision !== occurrence.entryRevision ||
+        args.p_version_revision !== occurrence.versionRevision
+      )
+        return error("40001");
+      const saved = mark ?? {
+        id: randomUUID(),
+        user_id: uid,
+        semester_id: occurrence.semester,
+        subject_id: occurrence.subject,
+        entry_id: occurrence.entry,
+        original_date: args.p_original_date,
+        effective_date: args.p_original_date,
+        units_snapshot: occurrence.units,
+        revision: 0,
+      };
+      if (!mark) state.attendance_marks.push(saved);
+      saved.status = args.p_status;
+      saved.revision++;
+      state.attendance_mark_history.push({
+        mark_id: saved.id,
+        revision: saved.revision,
+        operation: mark ? "correct" : "create",
+        user_id: uid,
+        actor_id: uid,
+        snapshot: globalThis.structuredClone(saved),
+      });
+      return ok(saved);
+    },
+    rest(table, options = {}) {
+      const { user = "A", query = {}, method = "GET" } = options;
+      calls.push({ table, ...options });
+      assert.ok(attendanceTables.includes(table));
+      if (method !== "GET") return error("42501");
+      return ok(
+        state[table].filter(
+          (row) =>
+            row.user_id === ctx.users[user].id &&
+            Object.entries(query).every(
+              ([key, value]) => key === "select" || value === "eq." + row[key],
+            ),
+        ),
+      );
+    },
+  };
+  ctx.attendanceFixture = fixture;
+  return fixture;
+}
+
 function probeFor(ctx, table, operation) {
-  return ctx.databaseProbes.find(
+  const probes = attendanceTables.includes(table)
+    ? ctx.attendanceFixture.probes
+    : ctx.databaseProbes;
+  return probes.find(
     (probe) =>
       probe.table === table && probe.attempt.resource.operation === operation,
   );
@@ -189,10 +333,16 @@ for (const table of TABLES)
       table + " allowed " + operation + " records a permanent security failure",
       async () => {
         const { ctx, results, calls } = context();
-        const original = ctx.rest;
-        ctx.rest = async (target, options) => {
-          if (target === table && options?.method === method) {
-            calls.push({ table: target, ...options });
+        const local = attendanceTables.includes(table);
+        const client = local ? attendanceFixture(ctx) : ctx;
+        const original = client.rest;
+        client.rest = async (target, options) => {
+          if (
+            target === table &&
+            options?.method === method &&
+            options.user === "B"
+          ) {
+            (local ? client.calls : calls).push({ table: target, ...options });
             const own = await original(target, {});
             return {
               ok: true,
@@ -212,10 +362,16 @@ for (const table of TABLES)
           ),
         );
         assert.ok(
-          calls.some((call) => call.table === table && call.method === "PATCH"),
+          (local ? client.calls : calls).some(
+            (call) => call.table === table && call.method === "PATCH",
+          ),
         );
         // Cleanup may fail in this deliberately read-only mock, but cannot remove
         // the already-recorded security result or attempt to delete server tables.
+        if (local) {
+          assert.ok(client.unchanged());
+          assert.deepEqual(ctx.security.report(), []);
+        }
         await cleanupCoverage(ctx);
         assert.equal(probe.attempt.allowed, true);
         assert.ok(
@@ -233,6 +389,159 @@ for (const table of TABLES)
       },
     );
   }
+
+test("all 33 tables have owner controls, isolation and direct-write probes in the combined run", async () => {
+  const { ctx, results, calls } = context();
+  const fixture = attendanceFixture(ctx);
+  await runCoverage(ctx);
+  assert.deepEqual(
+    results.filter((r) => !r.pass),
+    [],
+  );
+  for (const table of TABLES) {
+    for (const check of ["read isolation", "INSERT denial", "UPDATE denial"])
+      assert.equal(
+        results.filter(
+          (r) => r.name === "Database " + table + " " + check && r.pass,
+        ).length,
+        1,
+      );
+  }
+  assert.ok(!calls.some((call) => attendanceTables.includes(call.table)));
+  assert.deepEqual(
+    fixture.calls
+      .filter((call) => call.name === "m4c_save_attendance")
+      .map(({ user, args }) => [user, args.p_status, args.p_expected_revision]),
+    [
+      ["A", "present", 0],
+      ["A", "absent", 1],
+      ["B", "present", 0],
+      ["B", "present", 2],
+    ],
+  );
+  for (const table of attendanceTables) {
+    for (const user of ["A", "B"]) {
+      for (const method of ["POST", "PATCH", "DELETE"]) {
+        const probes = fixture.calls.filter(
+          (c) => c.table === table && c.method === method && c.user === user,
+        );
+        assert.equal(probes.length, 1);
+        if (method !== "POST") {
+          assert.equal(probes[0].query.user_id, "eq." + ctx.users.A.id);
+          if (table === "attendance_mark_history") {
+            assert.match(probes[0].query.mark_id, /^eq\.[0-9a-f-]{36}$/);
+            assert.equal(probes[0].query.revision, "eq.1");
+            assert.equal(probes[0].query.semester_id, undefined);
+          }
+        }
+      }
+    }
+  }
+  const insert = probeFor(ctx, "attendance_mark_history", "INSERT");
+  assert.deepEqual(insert.identity, {
+    mark_id: probeFor(ctx, "attendance_marks", "UPDATE").identity.id,
+    revision: 3,
+  });
+  assert.equal("id" in insert.body, false);
+  assert.ok(fixture.unchanged());
+  assert.deepEqual(ctx.security.report(), []);
+});
+
+for (const table of attendanceTables) {
+  for (const fault of [
+    "missing control",
+    "leaked read",
+    "empty update success",
+    "allowed delete",
+    "constraint rejection",
+    "silent mutation",
+  ]) {
+    test(
+      table + " detects " + fault + " and restores the fixture",
+      async () => {
+        const { ctx, results } = context();
+        const fixture = attendanceFixture(ctx);
+        const rest = fixture.rest;
+        let changed = false;
+        fixture.rest = (target, options) => {
+          if (target !== table) return rest(target, options);
+          if (
+            fault === "missing control" &&
+            options.user === "A" &&
+            !options.method
+          )
+            return { ok: true, data: [] };
+          if (options.user === "B") {
+            if (fault === "leaked read" && !options.method)
+              return rest(target, { ...options, user: "A" });
+            if (fault === "allowed delete" && options.method === "DELETE")
+              return { ok: true, data: [] };
+            if (fault === "empty update success" && options.method === "PATCH")
+              return { ok: true, data: [] };
+            if (fault === "constraint rejection" && options.method === "POST")
+              return { ok: false, data: { code: "23505" } };
+            if (fault === "silent mutation" && options.method === "PATCH")
+              changed = true;
+          }
+          const result = rest(target, options);
+          if (
+            changed &&
+            options.user === "A" &&
+            !options.method &&
+            result.data.length
+          )
+            result.data[0].revision++;
+          return result;
+        };
+        await runAttendanceCoverage(ctx);
+        assert.ok(results.some((r) => !r.pass));
+        if (
+          [
+            "allowed delete",
+            "empty update success",
+            "silent mutation",
+          ].includes(fault)
+        )
+          assert.ok(
+            results.some(
+              (r) => r.name === WRITE_ALLOWED && r.resource.table === table,
+            ),
+          );
+        assert.ok(fixture.unchanged());
+      },
+    );
+  }
+}
+
+test("D5 partial RPC failure rolls back and never touches a persistent client", async () => {
+  const { ctx, results, calls } = context();
+  const fixture = attendanceFixture(ctx);
+  const rpc = fixture.rpc;
+  fixture.rpc = (name, args, user) => {
+    const result = rpc(name, args, user);
+    if (args.p_expected_revision === 1)
+      throw new SafeError("Lost correction receipt");
+    return result;
+  };
+  await runAttendanceCoverage(ctx);
+  assert.equal(results[0].pass, false);
+  assert.ok(results.at(-1).pass);
+  assert.ok(fixture.unchanged());
+  assert.deepEqual(calls, []);
+});
+
+test("D5 RPC or totals leak remains a failure even when rollback verification fails", async () => {
+  const { ctx, results } = context();
+  const fixture = attendanceFixture(ctx);
+  const rpc = fixture.rpc;
+  fixture.rpc = (name, args) => rpc(name, args, "A");
+  fixture.unchanged = () => false;
+  await runAttendanceCoverage(ctx);
+  assert.ok(results.some((r) => r.name === WRITE_ALLOWED && !r.pass));
+  assert.ok(results.some((r) => r.name.includes("cannot read A") && !r.pass));
+  assert.ok(results.some((r) => r.name.includes("state unchanged") && !r.pass));
+  assert.ok(results.some((r) => r.name.includes("rollback") && !r.pass));
+});
 
 test("composite INSERT and UPDATE resources use their actual primary keys", async () => {
   const { ctx, calls } = context();

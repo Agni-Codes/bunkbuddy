@@ -151,8 +151,9 @@ policy errors. No automatic retry or subsequent account signup follows a blocker
   namespace, or overwrite A's object directly. B's direct delete must leave A's bytes intact; a successful empty
   deletion response alone is not proof of removal. A retires the source through
   the API and loses API/direct download access.
-- Database: an explicit inventory covers all 31 migration-created application
-  tables. Except for the two sync tables below, A must have a positive control
+- Database: the inventory checks all 33 tables across six migrations. The
+  Stage 3 runner probes 31 tables. The two D5 tables use a local transaction
+  as described below. Except for the two sync tables, A must have a positive control
   row before B's zero-row read can pass. Every table receives forged-owner INSERT
   and cross-user UPDATE probes. Constraint errors do not count as authorization
   denials. A successful, empty RLS-filtered UPDATE counts only with an unchanged
@@ -304,6 +305,16 @@ stop and record that blocker. Do not broaden deletion or rerun to hide the failu
 
 ### Known coverage limits
 
+- `attendance_marks` and `attendance_mark_history` are **local only**. An
+  application user cannot erase attendance history. The hosted runner prints
+  this limit and never creates marks. Run `node --test scripts/acceptance/coverage.test.mjs`
+  for the inventory and simulated failures, and
+  `pnpm exec vitest run supabase/tests/attendance-marks.test.ts` for the same
+  probes against the in-memory SQL fixture. A creates and corrects a mark
+  through `m4c_save_attendance`, then reads the mark, totals and both revisions.
+  B must see none of A's data and cannot mark or correct A's classes. Both
+  identities must receive authorization errors for direct writes. The fixture
+  rolls back even on failure and verifies the original state.
 - `sync_runs`: **read-isolation and write-denial only; seeded cross-user read not tested**.
 - `sync_snapshots`: **read-isolation and write-denial only; seeded cross-user read not tested**.
 
