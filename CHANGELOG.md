@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Mark classes individually in Calendar or by day, and correct saved attendance from the signed-in Attendance screen. Preserve recorded subjects and units, show ineligible classes and require review of reschedules.
+
 - Confirm a semester subject from Timetable → Classes and require explicit credits for a new subject. Read attendance under the signed-in owner and save through D5.
 
 - Validate D5 attendance snapshots and calculate overall and per-code attendance from held units. Unmarked and cancelled classes leave totals unchanged.

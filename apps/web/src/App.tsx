@@ -28,6 +28,7 @@ const AttendanceScreen = lazy(() =>
     default: module.AttendanceScreen,
   })),
 );
+const AttendanceHistory = lazy(() => import("./timetable/AttendanceHistory"));
 const Gallery = lazy(() =>
   import("./screens/AcademicScreens").then((module) => ({
     default: module.Gallery,
@@ -298,7 +299,7 @@ function CommandPalette({ open, close }: { open: boolean; close: () => void }) {
 }
 
 function SharedWorkspace() {
-  const { user, signOut } = useAccount();
+  const { user, signOut, loading } = useAccount();
   const [signOutError, setSignOutError] = useState("");
   const [preferences, setPreferences] = useState<Preferences>(() =>
     typeof window === "undefined" ? defaultPreferences : readPreferences(),
@@ -336,14 +337,18 @@ function SharedWorkspace() {
       item.path ===
       (location.pathname === "/index.html" ? "/" : location.pathname),
   );
-  const preview = [
-    "/",
-    "/index.html",
-    "/attendance",
-    "/marks",
-    "/planner",
-    "/dev/ui",
-  ].includes(location.pathname);
+  const privateAttendance =
+    location.pathname === "/attendance" && (!!user || loading);
+  const preview =
+    !privateAttendance &&
+    [
+      "/",
+      "/index.html",
+      "/attendance",
+      "/marks",
+      "/planner",
+      "/dev/ui",
+    ].includes(location.pathname);
   const title =
     current?.title ??
     (location.pathname === "/dev/ui" ? "UI gallery" : "Page not found");
@@ -521,7 +526,7 @@ function SharedWorkspace() {
               >
                 <Icon name={item.icon} />
                 <span className="sidebar-text">{item.label}</span>
-                {preview && item.path === "/attendance" && (
+                {preview && !user && item.path === "/attendance" && (
                   <span
                     className="nav-count sidebar-text"
                     aria-label="1 sample subject at risk"
@@ -546,8 +551,9 @@ function SharedWorkspace() {
           <div className="preview-note sidebar-text">
             <span className="eyebrow">PREVIEW WORKSPACE</span>
             <p>
-              Overview, Attendance, Performance and Planner use sample data.
-              Timetable, Calendar and academic rules use your account.
+              Overview, Performance and Planner use sample data. Attendance
+              history is private when signed in. Timetable, Calendar and
+              academic rules use your account.
             </p>
             <NavLink to="/settings">Manage academic rules</NavLink>
           </div>
@@ -700,20 +706,24 @@ function SharedWorkspace() {
                 to={
                   location.pathname === "/settings"
                     ? "/"
-                    : preview
-                      ? "/planner"
-                      : location.pathname === "/timetable"
-                        ? "/calendar"
-                        : "/timetable"
+                    : privateAttendance
+                      ? "/calendar"
+                      : preview
+                        ? "/planner"
+                        : location.pathname === "/timetable"
+                          ? "/calendar"
+                          : "/timetable"
                 }
               >
                 {location.pathname === "/settings"
                   ? "Back to overview"
-                  : preview
-                    ? "Set target"
-                    : location.pathname === "/timetable"
-                      ? "Open calendar"
-                      : "Manage timetable"}
+                  : privateAttendance
+                    ? "Mark in calendar"
+                    : preview
+                      ? "Set target"
+                      : location.pathname === "/timetable"
+                        ? "Open calendar"
+                        : "Manage timetable"}
               </NavLink>
             </div>
           </div>
@@ -760,7 +770,18 @@ function SharedWorkspace() {
                   />
                 }
               />
-              <Route path="/attendance" element={<AttendanceScreen />} />
+              <Route
+                path="/attendance"
+                element={
+                  loading ? (
+                    <p role="status">Loading attendance…</p>
+                  ) : user ? (
+                    <AttendanceHistory key={user.id} owner={user.id} />
+                  ) : (
+                    <AttendanceScreen />
+                  )
+                }
+              />
               <Route path="/marks" element={<MarksScreen target={target} />} />
               <Route
                 path="/planner"
