@@ -41,6 +41,20 @@ test("unknown faculty/room remain null and units stay explicit rather than infer
     editorPayload(base, { attendance_units: "" }).attendance_units,
   ).toBeNull();
 });
+test("changing the subject code requires fresh confirmation", () => {
+  const linked = {
+    ...base,
+    revision: 2,
+    data: { subject_id: "old", subject_code: "CS" },
+  };
+  expect(editorPayload(linked, { subject_code: "LAB" })).toHaveProperty(
+    "subject_id",
+    null,
+  );
+  expect(editorPayload(linked, { subject_code: "cs" })).not.toHaveProperty(
+    "subject_id",
+  );
+});
 test("one-date reschedule uses the original date plus one day and retains explicit replacement fields", () => {
   const spec = {
     ...base,

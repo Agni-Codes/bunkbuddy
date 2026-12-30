@@ -77,6 +77,14 @@ export function editorPayload(
         ? null
         : text;
   }
+  if (
+    spec.entity === "timetable_entries" &&
+    spec.data.subject_id &&
+    String(spec.data.subject_code ?? "")
+      .trim()
+      .toUpperCase() !== String(result.subject_code ?? "").toUpperCase()
+  )
+    result.subject_id = null;
   if (spec.entity === "timetable_exceptions") {
     if (result.recurrence_mode === "once" && result.starts_on)
       result.ends_on_exclusive = addCalendarDays(String(result.starts_on), 1);
