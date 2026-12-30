@@ -1,46 +1,44 @@
 # M4c handoff
 
-**Hold for draft creation.** The two consecutive blocked tasks are P2 and P3. Nothing was merged. No hosted Supabase operation or acceptance run was performed. D5 remains local only.
+**P4 is ready for a draft PR against P3.** The first three PRs passed all four checks on the heads below. D5 remains local only. No hosted database changes, acceptance runs or merges were made for P4.
 
 ## Merge order and evidence
 
-| Order | Base | Branch or draft                                                                                                                                                                              | Evidence                                                                                                                                                   |
-| ----- | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| P1    | main | [#34](https://github.com/Agni-Codes/bunkbuddy/pull/34) · `feat/m4c-attendance-foundation` · `b23fabb`                                                                                        | Draft. [CI 4/4](https://github.com/Agni-Codes/bunkbuddy/actions/runs/52585346061), 300/300 acceptance mocks, 33/33 D5 tests. Six migrations and 33 tables. |
-| P2    | P1   | [Compare weighted marks](https://github.com/Agni-Codes/bunkbuddy/compare/feat/m4c-attendance-foundation...feat/m4c-weighted-marks?expand=1) · `feat/m4c-weighted-marks` · `440ba6b`          | Pushed. Draft creation blocked. No PR CI. 230 local tests passed, 27 browser cases passed.                                                                 |
-| P3    | P2   | [Compare subject links](https://github.com/Agni-Codes/bunkbuddy/compare/feat/m4c-weighted-marks...feat/m4c-subject-links?expand=1) · `feat/m4c-subject-links` · `9866c05` plus this document | Pushed. Draft creation blocked. No PR CI. 236 local tests passed, 27 browser cases passed.                                                                 |
-| P4    | P3   | Marking and correction history                                                                                                                                                               | Pending.                                                                                                                                                   |
-| P5    | P4   | Overview and Attendance totals                                                                                                                                                               | Pending.                                                                                                                                                   |
-| P6    | P5   | D5 browser scenarios and final evidence                                                                                                                                                      | Pending.                                                                                                                                                   |
+| Order | Base | Branch and review                                                                                                                                      | Evidence                                                                                                                                            |
+| ----- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P1    | main | [#34](https://github.com/Agni-Codes/bunkbuddy/pull/34) · `feat/m4c-attendance-foundation` · `b23fabb`                                                  | [CI 4/4](https://github.com/Agni-Codes/bunkbuddy/actions/runs/52585346061), 300/300 acceptance mocks, 33/33 D5 tests. Six migrations and 33 tables. |
+| P2    | P1   | [#35](https://github.com/Agni-Codes/bunkbuddy/pull/35) · `feat/m4c-weighted-marks` · `440ba6b`                                                         | [CI 4/4](https://github.com/Agni-Codes/bunkbuddy/actions/runs/52715955320), 230 local tests passed, 27 browser cases passed.                        |
+| P3    | P2   | [#36](https://github.com/Agni-Codes/bunkbuddy/pull/36) · `feat/m4c-subject-links` · `52b8281`                                                          | [CI 4/4](https://github.com/Agni-Codes/bunkbuddy/actions/runs/52716206044), 236 local tests passed, 27 browser cases passed.                        |
+| P4    | P3   | [Compare marking and history](https://github.com/Agni-Codes/bunkbuddy/compare/feat/m4c-subject-links...feat/m4c-marking?expand=1) · `feat/m4c-marking` | Local verification below. PR checks pending.                                                                                                        |
+| P5    | P4   | Overview and Attendance totals                                                                                                                         | Pending.                                                                                                                                            |
+| P6    | P5   | Remaining D5 browser scenarios and final evidence                                                                                                      | Pending.                                                                                                                                            |
 
-Both code branches passed lint, typecheck, production build and initial JS budget. The core had 100% line coverage. Each local Vitest run automatically skipped the existing two-session PostgreSQL test because the server prerequisites were unavailable. Require its CI result. Existing browser tests cover regressions, not the new D5 marking flow.
+## P4 review
+
+- Base the draft on `feat/m4c-subject-links` at `52b82816d5db451de008a74ada069b6fabe04742`. Use the title **M4c 4/6 · Mark scheduled classes and edit attendance history**.
+- Confirm a subject in **Timetable → Classes**. In **Calendar**, select the semester and section. Mark directly in **Today** or open a class in **Week** or **Month**. Open a date heading for its day actions.
+- **All Present** and **All Absent** apply to eligible classes in the selected scope. Confirm replacements of saved present or absent marks. Cancelled classes and unreconciled time changes are skipped. D5 commits each class independently. A conflict stops the batch, reports the saved count and refreshes the records. Review the remaining classes before retrying.
+- In **Attendance**, choose a semester to correct saved marks without an age limit, including retired entries. Changed reschedules need explicit review. Saving preserves the original occurrence, subject and units. The signed-out screen remains a labelled sample.
+- Local verification passed lint, typecheck, production build and the initial JavaScript budget (90,793 of 180,000 gzip bytes). Vitest passed 243 tests including 93 database tests, with 100% core line coverage. The two-session PostgreSQL test skipped because local server prerequisites were unavailable. Verify it in CI.
+- All 29 local Playwright cases passed. P4 covers Today, Week, Month, keyboard focus, mobile corrections, account isolation, a partially saved day, stale tabs, reschedule review and frozen snapshots. These cases use synthetic data and in-memory PGlite.
+- Require verify, secrets-scan, E2E and Lighthouse on the P4 PR before moving on. Roll back P4 by reverting its application commit. Leave D5, saved attendance and audit history intact.
 
 ## Resume here
 
-1. Connect GitHub with draft-creation access or use the comparison links above. Git push succeeded, but the browser was signed out and the GitHub connector was unavailable. No required jobs ran on branch push. Do not mark CI green from local tests.
-2. Open P2 as a draft against P1. Describe the new shared D5 contracts, original-date identity and unit aggregation. Use the evidence and assumptions here. Confirm verify, secrets-scan, E2E and Lighthouse pass on this head. Then open P3 as a draft against P2. Describe the confirmed subject-code link, user-entered credits, revision checks and scoped D5 reads and saves. Repeat the four checks. Revert each application PR independently if needed. Leave D5 and existing records intact.
-3. Resume P4–P6 on passing parents. Keep each draft until owner approval. Add the new browser cases to the local backend and update this handoff. The CSV stretch work requires all five follow-up PRs green first.
+P5 will connect live totals using D5 countable records and the P2 engine. Overview still uses sample data. Keep CSV stretch work deferred until all five follow-ups to P1 pass. Keep the owner-only sequence below separate from local testing.
 
 ### Assumptions
 
 - Mark today and earlier in the timetable timezone. D5 also enforces Asia/Kolkata, so a different timezone can further restrict saves. Never mark a future class.
 - Present and absent use the captured attendance units. Unmarked and cancelled contribute nothing. The default overall target is 75%.
-- Opening balances are blocked pending a reviewed schema change. Use zero. Never import legacy totals automatically.
+- There is no opening balance. Only explicit class marks count.
 - Match lab and theory separately by confirmed subject code within a semester. Never infer credits.
-- The unified calendar warns about overlaps without cancelling classes. D5 blocks reviewed holidays, vacations and closures and overlapping confirmed exams for the matching subject.
+- The unified calendar warns about overlaps without cancelling classes. D5 blocks reviewed holidays, vacations and closures and overlapping confirmed exams for the matching subject. A code takes priority over an unambiguous nonblank name. An exam period, missing times or a class outside the exam time leaves marking available unless another block applies.
 - The owner's semester starts 2026-12-07. Its end is provisional. Use configured teaching dates.
 - Two units present plus one absent, two unmarked and two cancelled means 2/3 or 66.67%. More unmarked classes have no effect. Zero held has no percentage. Count a reschedule once using the original occurrence and its latest revision.
 - The current mark stays in history when a later closure excludes it. Preserve frozen units and subject. Changing a linked timetable code requires fresh confirmation.
 - A semester-wide subject selection may have duplicate codes. Explicitly choose a matching record. The weighted engine groups by normalized code, keeping different lab and theory codes separate.
-- The last enabled implementation is subject linking in Timetable → Classes. The marking UI, editable attendance history, removal of demo totals and CSV stretch tasks have not shipped.
-
-## Database decisions still blocked
-
-The #34 description already contains the current test results. D5 and its permissions are unchanged.
-
-D5 has no pre-tracking balance or tracking start. A future owner-approved migration would need a per-owner, per-semester subject balance with a tracking cutoff, nonnegative attended and held units, attended no greater than held, owner-only reads, a guarded revision-checked write function, history and tests. Count marks only from the cutoff to avoid counting a class twice.
-
-D5 accepts only present, absent and cancelled. Unmarked means no row. Clear can discard an unsaved selection. Clearing a persisted mark needs a reviewed, audited reversal preserving its previous revisions. Do not substitute cancelled or delete rows. D5 uses Asia/Kolkata on the server. A different timezone needs a future server change for exact parity at midnight.
+- D5 accepts present, absent and cancelled. Unmarked means there is no row. Cancelled means the class did not take place. P4 offers no Clear action. A future reversal would need an audited database operation.
 
 ## Owner-only dev sequence
 
@@ -113,12 +111,12 @@ git push "--force-with-lease=refs/heads/${child}:$reviewedHead" origin "HEAD:ref
 
 6. **15-minute UI check once P4–P6 exist.** Use the local app against approved dev only. Saved marks retain history. Use dedicated synthetic data whose retention the owner accepts.
 
-| Minutes | Expected evidence                                                                                                                                                  |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 0–3     | Create or select a semester and active timetable. Confirm same-semester lab and theory links with separate codes, explicit credits and one/two units.              |
-| 3–6     | Today and Calendar start unmarked. Save two present units and one absent. Leave two unmarked and two cancelled. Check 66.67% after refresh. Clear a draft.         |
-| 6–9     | Check historical correction, stale-tab warning, future refusal, holiday and cancelled class blocks. Confirm an after-exam class stays available.                   |
-| 9–12    | Check a reschedule counts once and preserves the original identity. Confirm 75% at 3/4, recovery below target and safe leaves above. No percentage with zero held. |
-| 12–15   | Compare dashboard and Attendance, confirm labelled demo fallback, keyboard and mobile layout. Sign out and verify B cannot see A's marks or history.               |
+| Minutes | Expected evidence                                                                                                                                                                       |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0–3     | Create or select a semester and active timetable. Confirm same-semester lab and theory links with separate codes, explicit credits and one/two units.                                   |
+| 3–6     | Today and Calendar start unmarked. Save two present units and one absent. Leave two unmarked and two cancelled. Check 66.67% after refresh. Check bulk marking preserves cancellations. |
+| 6–9     | Check historical correction, stale-tab warning, future refusal, holiday and cancelled class blocks. Confirm an after-exam class stays available.                                        |
+| 9–12    | Check a reschedule counts once and preserves the original identity. Confirm 75% at 3/4, recovery below target and safe leaves above. No percentage with zero held.                      |
+| 12–15   | Compare dashboard and Attendance, confirm labelled demo fallback, keyboard and mobile layout. Sign out and verify B cannot see A's marks or history.                                    |
 
 Production, hosting, email setup and M5 completion are outside this work. Keep TCS deferred.

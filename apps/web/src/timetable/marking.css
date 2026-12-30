@@ -1,0 +1,127 @@
+.mark-options,
+.mark-history,
+.mark-record,
+.mark-day,
+.mark-heading {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mark-options {
+  display: grid;
+  gap: 8px;
+  padding: 12px 0;
+  font-size: 13px;
+}
+.mark-current,
+.mark-day,
+.mark-heading,
+.mark-record {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.mark-current span,
+.mark-history p,
+.mark-record small,
+.mark-day p,
+.mark-hint,
+.mark-record > div > span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.mark-current strong {
+  color: var(--accent);
+}
+.mark-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tt-app .mark-choices button {
+  font-size: 13px;
+  padding: 9px 8px;
+  flex: 1 0 auto;
+  min-height: 40px;
+}
+.tt-app .mark-choices button[aria-pressed="true"] {
+  background: var(--tint);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 650;
+}
+.mark-reason,
+.mark-review {
+  padding: 9px 10px;
+  background: var(--warn);
+  border-radius: 5px;
+}
+.mark-review label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.tt-app .mark-review input {
+  width: auto;
+}
+.mark-day {
+  margin: 16px 0 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+.mark-day > div:first-child {
+  flex: 1 1 280px;
+}
+.mark-day .tt-actions {
+  flex-wrap: wrap;
+}
+.mark-day p,
+.mark-history p {
+  margin: 5px 0;
+}
+.mark-message,
+.mark-empty {
+  padding: 12px 0;
+}
+.mark-message[role="alert"] {
+  color: var(--error);
+}
+.mark-class {
+  min-width: 0;
+}
+.mark-history {
+  padding: clamp(14px, 3vw, 30px);
+}
+.mark-history .mark-heading {
+  margin-bottom: 14px;
+}
+.mark-heading label {
+  min-width: 190px;
+  max-width: 100%;
+}
+.mark-record {
+  border-top: 1px solid var(--border);
+  padding: 16px 0;
+  margin-top: 12px;
+}
+.mark-record h3 {
+  margin: 4px 0;
+  font-size: 17px;
+}
+.mark-record .mark-options {
+  min-width: min(100%, 290px);
+}
+.mark-history a {
+  text-decoration: underline;
+}
+@media (max-width: 650px) {
+  .mark-record .mark-options,
+  .mark-heading label {
+    width: 100%;
+  }
+  .tt-app .mark-choices button {
+    min-height: 44px;
+  }
+}

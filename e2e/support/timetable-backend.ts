@@ -1,10 +1,12 @@
-// Test-only Supabase/Auth/Storage transport. SQL behavior uses the actual M2, D1, D2, D3 and D4 migrations.
+// Test-only Supabase/Auth/Storage transport. SQL behavior uses M2 and D1–D5 in memory.
 // File bytes live in an isolated in-memory store, never a hosted bucket or production bundle.
 import {
   createServer as createHttpServer,
   type IncomingMessage,
 } from "node:http";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { addCalendarDays, isoWeekday } from "../../packages/core/src/timetable";
 import { Buffer } from "node:buffer";
 import { fileURLToPath } from "node:url";
 import { createServer as createViteServer } from "vite";
@@ -22,6 +24,8 @@ import type { ExtractionProvider } from "../../apps/academic-api/src/extraction/
 export { alice, bob };
 const serviceKey = "test-only-service-key";
 const tables = new Set([
+  "attendance_marks",
+  "subjects",
   "academic_settings",
   "semesters",
   "academic_sections",
@@ -62,6 +66,7 @@ const columns = new Set([
   "ends_on_exclusive",
 ]);
 const rpcs = new Set([
+  "m4c_save_attendance",
   "m4b_save_timetable",
   "m4b_source_begin",
   "m4b_source_uploaded",
@@ -94,6 +99,15 @@ async function body(req: IncomingMessage) {
 }
 export async function startTimetableBackend(provider?: ExtractionProvider) {
   const db = await createP5Database(false);
+  await db.exec(
+    await readFile(
+      new URL(
+        "../../supabase/migrations/202612290001_m4c_attendance_marks.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
   await db.query("insert into auth.users values($1),($2)", [alice, bob]);
   const exp = Math.floor(Date.now() / 1000) + 3600;
   const token = (id: string) =>
@@ -402,6 +416,9 @@ export async function startTimetableBackend(provider?: ExtractionProvider) {
       new URL("../../test-results/vite-" + address.port, import.meta.url),
     ),
     root: fileURLToPath(new URL("../../apps/web/", import.meta.url)),
+    envDir: fileURLToPath(
+      new URL("../../test-results/empty-env/", import.meta.url),
+    ),
     configFile: fileURLToPath(
       new URL("../../apps/web/vite.config.ts", import.meta.url),
     ),
@@ -480,6 +497,119 @@ export async function startTimetableBackend(provider?: ExtractionProvider) {
           },
         });
         return { semester, section, version };
+      });
+    },
+    async markingDay(day: string, number = 15) {
+      const scope = await this.setup(number);
+      return serial(async () => {
+        await p3Login(db, alice);
+        const lab = randomUUID();
+        await p3Rpc(db, "m4b_save_timetable", {
+          p_entity: "timetable_versions",
+          p_id: scope.version,
+          p_expected_revision: 1,
+          p_data: {
+            starts_on: addCalendarDays(day, -60),
+            ends_on_exclusive: addCalendarDays(day, 30),
+            status: "active",
+          },
+        });
+        for (const [name, code, id, starts, ends, units] of [
+          ["Theory", "CS", randomUUID(), "09:00", "10:00", 1],
+          ["Practical", "CS-L", lab, "11:00", "13:00", 2],
+        ] as const) {
+          const subject = randomUUID();
+          await db.query(
+            "insert into public.subjects(id,user_id,semester_id,code,name,credits) values($1,$2,$3,$4,$5,1)",
+            [subject, alice, scope.semester, code, name],
+          );
+          await p3Rpc(db, "m4b_save_timetable", {
+            p_entity: "timetable_entries",
+            p_id: id,
+            p_expected_revision: 0,
+            p_data: {
+              semester_id: scope.semester,
+              section_id: scope.section,
+              version_id: scope.version,
+              subject_id: subject,
+              subject_code: code,
+              subject_label: name,
+              weekday: isoWeekday(day),
+              starts_at: starts,
+              ends_at: ends,
+              attendance_units: units,
+            },
+          });
+        }
+        await db.exec("reset role");
+        await db.query(
+          `insert into public.academic_events(user_id,semester_id,title,category,starts_on,ends_on_exclusive,description,reviewed_by)
+        values($1,$2,'Synthetic holiday','holiday',$3,$3::date+1,'',$1)`,
+          [alice, scope.semester, addCalendarDays(day, -7)],
+        );
+        await db.query(
+          `insert into public.academic_events(user_id,semester_id,title,category,starts_on,ends_on_exclusive,description,reviewed_by,exam_date_confirmed_by,exam_date_confirmed_at,subject_label,start_time,end_time)
+        values($1,$2,'Synthetic exam','exam',$3,$3::date+1,'',$1,$1,now(),'CS','08:30','09:30')`,
+          [alice, scope.semester, addCalendarDays(day, -14)],
+        );
+        await p3Login(db, alice);
+        return { ...scope, lab };
+      });
+    },
+    async rescheduleLab(
+      scope: {
+        semester: string;
+        section: string;
+        version: string;
+        lab: string;
+      },
+      day: string,
+    ) {
+      await serial(async () => {
+        await p3Login(db, alice);
+        await p3Rpc(db, "m4b_save_timetable", {
+          p_entity: "timetable_exceptions",
+          p_id: randomUUID(),
+          p_expected_revision: 0,
+          p_data: {
+            semester_id: scope.semester,
+            section_id: scope.section,
+            version_id: scope.version,
+            entry_id: scope.lab,
+            kind: "reschedule",
+            recurrence_mode: "once",
+            starts_on: day,
+            ends_on_exclusive: addCalendarDays(day, 1),
+            teaching_effect: "reschedule",
+            replacement_on: addCalendarDays(day, 1),
+            replacement_starts_at: "13:00",
+            replacement_ends_at: "15:00",
+            reason: "Synthetic move",
+          },
+        });
+      });
+    },
+    async retireMarkedLab(lab: string) {
+      await serial(async () => {
+        await p3Login(db, alice);
+        const revision = (
+          await db.query<{ revision: number }>(
+            "select revision from timetable_entries where id=$1",
+            [lab],
+          )
+        ).rows[0].revision;
+        await p3Rpc(db, "m4b_save_timetable", {
+          p_entity: "timetable_entries",
+          p_id: lab,
+          p_expected_revision: revision,
+          p_data: {
+            subject_id: null,
+            subject_code: "NEW",
+            attendance_units: 1,
+            ends_at: "12:00",
+            deleted_at: new Date().toISOString(),
+          },
+        });
       });
     },
     async bumpAcademicEvent(id: string) {

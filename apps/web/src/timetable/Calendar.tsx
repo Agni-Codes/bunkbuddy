@@ -4,10 +4,11 @@ import {
   useEffect,
   useRef,
   useState,
+  type ReactNode,
   type KeyboardEvent,
 } from "react";
 import { Link } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   addCalendarDays,
   calendarToday,
@@ -24,6 +25,15 @@ import { AccountGate, useAccount } from "./Account";
 import { WorkspaceShell } from "./WorkspaceShell";
 import { timetableRepository as repository, readableError } from "./repository";
 import { academicApi } from "./academic-api";
+import {
+  DayActions,
+  Feedback,
+  labelFor,
+  MarkControls,
+  markHelp,
+  useMarking,
+} from "./MarkControls";
+import { markingRow, type MarkingRow } from "./marking";
 import "./calendar.css";
 
 const PrivatePage = lazy(() =>
@@ -79,6 +89,7 @@ function useClock() {
   return now;
 }
 function Details({
+  attendance,
   item,
   event,
   evidence,
@@ -88,6 +99,7 @@ function Details({
   onClose,
   returnFocus,
 }: {
+  attendance: ReactNode;
   returnFocus: HTMLElement | null;
   item: CalendarItem;
   event?: AcademicEvent;
@@ -225,6 +237,7 @@ function Details({
           </>
         )}
       </dl>
+      {attendance}
       {event?.description && <p>{event.description}</p>}
       {item.aliases.length > 1 && (
         <p>
@@ -323,8 +336,7 @@ function Details({
   );
 }
 function Workspace({ owner }: { owner: string }) {
-  const cache = useQueryClient(),
-    now = useClock();
+  const now = useClock();
   const [semester, setSemester] = useState(""),
     [section, setSection] = useState("*"),
     [zone, setZone] = useState(""),
@@ -401,6 +413,36 @@ function Workspace({ owner }: { owner: string }) {
     projectionError = readableError(error);
   }
   const visible = filterCalendar(result.items, kinds);
+  const editor = useMarking(owner, semester, section + date);
+  const markRows = new Map<string, MarkingRow>();
+  if (
+    timetable.data &&
+    academic.data &&
+    editor.marks &&
+    editor.subjects &&
+    !editor.error &&
+    !academic.error &&
+    !timetable.error
+  ) {
+    const context = {
+      ...timetable.data,
+      events: academic.data.events,
+      subjects: editor.subjects,
+      marks: editor.marks,
+    };
+    for (const i of visible) {
+      if (
+        i.origin !== "timetable" ||
+        i.verification === "draft" ||
+        i.status === "moved" ||
+        i.status === "cancelled" ||
+        i.status === "unresolved"
+      )
+        continue;
+      const row = markingRow(context, i.recordId, i.originalDate, now);
+      if (row && row.date === i.date) markRows.set(i.id, row);
+    }
+  }
   const days: string[] = [];
   for (let d = range.start; d < range.end; d = addCalendarDays(d, 1))
     days.push(d);
@@ -428,6 +470,12 @@ function Workspace({ owner }: { owner: string }) {
     }
   }
   const busy = timetable.isFetching || academic.isFetching;
+  function controls(i: CalendarItem) {
+    const row = markRows.get(i.id);
+    return row ? (
+      <MarkControls key={i.id} row={row} editor={editor} disabled={busy} />
+    ) : null;
+  }
   const label =
     view === "month"
       ? dateLabel(date, { month: "long", year: "numeric" })
@@ -452,6 +500,7 @@ function Workspace({ owner }: { owner: string }) {
           <select
             aria-label="Semester"
             value={semester}
+            disabled={editor.saving}
             onChange={(e) => {
               setSemester(e.target.value);
               setSection("*");
@@ -472,7 +521,7 @@ function Workspace({ owner }: { owner: string }) {
           <select
             aria-label="Section"
             value={section}
-            disabled={!semester || sections.isPending}
+            disabled={!semester || sections.isPending || editor.saving}
             onChange={(e) => {
               setSection(e.target.value);
               setSelected(null);
@@ -582,15 +631,8 @@ function Workspace({ owner }: { owner: string }) {
           <div className="cal-range">
             <h2 aria-live="polite">{label}</h2>
             <button
-              disabled={busy}
-              onClick={() => {
-                void cache.invalidateQueries({
-                  queryKey: ["calendar", owner, semester],
-                });
-                void cache.invalidateQueries({
-                  queryKey: ["timetable", owner, semester],
-                });
-              }}
+              disabled={busy || editor.saving}
+              onClick={() => void editor.refresh()}
             >
               Refresh calendar
             </button>
@@ -667,6 +709,23 @@ function Workspace({ owner }: { owner: string }) {
             Use arrow keys between date headings, or Tab through events. Open a
             date for its full schedule.
           </p>
+          {markRows.size > 0 && (
+            <p className="mark-hint">
+              {markHelp}{" "}
+              {view !== "today" &&
+                "Open a class to edit attendance or select a date for day actions."}
+            </p>
+          )}
+          {view === "today" && markRows.size > 0 && (
+            <DayActions
+              key={semester + section + date + timezone}
+              date={date}
+              rows={[...markRows.values()]}
+              editor={editor}
+              disabled={busy}
+            />
+          )}
+          {!item && <Feedback editor={editor} />}
           <div
             ref={daysRef}
             className={"cal-grid cal-view-" + view}
@@ -719,7 +778,8 @@ function Workspace({ owner }: { owner: string }) {
                         i.end &&
                         clock(now, timezone) >= i.start.slice(0, 5) &&
                         clock(now, timezone) < i.end.slice(0, 5);
-                      return (
+                      const row = markRows.get(i.id);
+                      const card = (
                         <button
                           key={i.id}
                           className={
@@ -744,13 +804,16 @@ function Workspace({ owner }: { owner: string }) {
                             {ongoing ? " · Now" : ""}
                           </span>
                           <strong>{i.title}</strong>
+                          {view !== "today" && row && (
+                            <span className="cal-label">{labelFor(row)}</span>
+                          )}
                           <span className="cal-label">
                             {i.origin === "timetable"
                               ? (i.status !== "scheduled"
                                   ? i.status + " · "
                                   : "") +
                                 i.units +
-                                " units"
+                                (i.units === 1 ? " unit" : " units")
                               : verification[i.verification]}
                           </span>
                           {i.origin === "academic" &&
@@ -778,6 +841,14 @@ function Workspace({ owner }: { owner: string }) {
                           )}
                         </button>
                       );
+                      return view === "today" && row ? (
+                        <div key={i.id} className="mark-class">
+                          {card}
+                          {controls(i)}
+                        </div>
+                      ) : (
+                        card
+                      );
                     })}
                     {events.length > limit && (
                       <button
@@ -800,16 +871,27 @@ function Workspace({ owner }: { owner: string }) {
           </div>
           <p className="tt-footnote">
             Cancelled and moved originals remain visible as history, with
-            replacement classes shown on their new dates. Units are planned
-            attendance units, never recorded attendance. Only reviewed, active
-            academic events are displayed. University authenticity remains
-            unverified.
+            replacement classes shown on their new dates. Timetable cards show
+            planned units. Saved attendance retains its original subject and
+            units. Only reviewed, active academic events are displayed.
+            University authenticity remains unverified.
           </p>
         </>
       )}
       {item && (
         <Details
           key={item.id}
+          attendance={
+            item.origin === "timetable" ? (
+              <>
+                {controls(item)}
+                <Feedback editor={editor} />
+                {markRows.has(item.id) && (
+                  <p className="mark-hint">{markHelp}</p>
+                )}
+              </>
+            ) : null
+          }
           returnFocus={trigger.current}
           item={item}
           event={academic.data?.events.find((e) => e.id === item.recordId)}

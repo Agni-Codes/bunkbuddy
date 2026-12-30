@@ -3,6 +3,10 @@ import {
   subjectSchema,
   markSchema,
   markSaveSchema,
+  academicEventSchema,
+  timetableVersionRowSchema,
+  timetableEntryRowSchema,
+  timetableExceptionRowSchema,
   type MarkSave,
   type TimetableEntryRow,
   type AttendanceMark,
@@ -41,23 +45,30 @@ function client() {
   if (!supabase) throw new Error("Account services are unavailable.");
   return supabase;
 }
+export class AttendanceError extends Error {}
 function checked<T>(response: {
   error: { code: string } | null;
   data: T | null;
 }) {
   const code = response.error?.code;
   if (code === "40001" || code === "23505")
-    throw new Error(
-      "This record has changed. Refresh and review the latest revision before saving.",
+    throw new AttendanceError(
+      "This class or its attendance changed elsewhere. Refresh and review the latest record before trying again.",
     );
   if (code === "PGRST202" || code === "42P01" || code === "PGRST205")
-    throw new Error("Attendance is unavailable. The database needs D5.");
+    throw new AttendanceError(
+      "Attendance is unavailable. The database needs D5.",
+    );
+  if (code === "23503")
+    throw new AttendanceError(
+      "Confirm a matching subject in Timetable → Classes before marking.",
+    );
   if (code === "23514" || code === "22023")
-    throw new Error(
+    throw new AttendanceError(
       "Check the date, subject link, units, calendar and timetable conflicts before marking.",
     );
   if (response.error || response.data === null)
-    throw new Error(
+    throw new AttendanceError(
       "Unable to complete the request. Refresh to verify the current state.",
     );
   return response.data;
@@ -108,6 +119,35 @@ function list<T extends Scope>(
   });
 }
 export const attendanceRepo = {
+  // Corrections outlive timetable visibility. Keep archived and retired rows
+  // here, with current revisions, without widening the live calendar query.
+  async historyContext(owner: string, semester: string, signal: AbortSignal) {
+    const [versions, entries, exceptions, events] = await Promise.all([
+      list(
+        "timetable_versions",
+        timetableVersionRowSchema,
+        owner,
+        semester,
+        signal,
+      ),
+      list(
+        "timetable_entries",
+        timetableEntryRowSchema,
+        owner,
+        semester,
+        signal,
+      ),
+      list(
+        "timetable_exceptions",
+        timetableExceptionRowSchema,
+        owner,
+        semester,
+        signal,
+      ),
+      list("academic_events", academicEventSchema, owner, semester, signal),
+    ]);
+    return { versions, entries, exceptions, events };
+  },
   subjects: (owner: string, semester: string, signal: AbortSignal) =>
     list("subjects", subjectSchema, owner, semester, signal),
   marks: (owner: string, semester: string, signal: AbortSignal) =>
@@ -135,7 +175,9 @@ export const attendanceRepo = {
       saved.original_date !== args.p_original_date ||
       saved.status !== args.p_status
     )
-      throw new Error("Unexpected attendance result. Refresh to verify.");
+      throw new AttendanceError(
+        "Unexpected attendance result. Refresh to verify.",
+      );
     return saved;
   },
   async createSubject(entry: Entry, name: string, credits: string) {

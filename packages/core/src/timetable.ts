@@ -73,10 +73,14 @@ export function localCalendarDate(instant: Date, timeZone: string): string {
   const get = (type: string) => parts.find((p) => p.type === type)!.value;
   return get("year") + "-" + get("month") + "-" + get("day");
 }
-function matches(x: ScheduleException, e: WeeklyEntry, date: string): boolean {
+export function matchesTeachingDate(
+  x: ScheduleException,
+  entryId: string | null,
+  date: string,
+): boolean {
   if (
     x.deleted_at ||
-    (x.entry_id !== null && x.entry_id !== e.id) ||
+    (x.entry_id !== null && x.entry_id !== entryId) ||
     date < x.starts_on ||
     date >= x.ends_on_exclusive
   )
@@ -108,7 +112,7 @@ export function projectTimetableWeek(
   const live = entries.filter((e) => !e.deleted_at);
   const rows: Occurrence[] = [];
   const effects = (e: WeeklyEntry, date: string) =>
-    exceptions.filter((x) => matches(x, e, date));
+    exceptions.filter((x) => matchesTeachingDate(x, e.id, date));
   const make = (e: WeeklyEntry, date: string): Occurrence => ({
     key: e.id + ":" + date,
     entryId: e.id,
