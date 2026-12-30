@@ -28,7 +28,11 @@ test("one M3 shell owns real timetable, calendar, settings and sign-out across r
   await expect(
     page.getByRole("heading", { name: "Academic overview", exact: true }),
   ).toBeVisible();
-  await expect(page.locator(".demo-notice")).toContainText("sample data");
+  await expect(
+    page.getByRole("region", { name: "Attendance totals" }),
+  ).toContainText("No classes marked yet");
+  await expect(page.locator(".demo-notice")).toHaveCount(0);
+  await expect(page.getByText("SYN-FORECAST", { exact: true })).toHaveCount(1);
   await page.screenshot({
     path: "test-results/audit-overview-desktop.png",
     fullPage: true,

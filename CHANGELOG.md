@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show weighted attendance by subject and semester in Overview and Attendance. Use saved units for the 75% target, safe leaves and recovery. Keep unmarked and cancelled classes out of held units. Label sample data for empty accounts.
+
 - Mark classes individually in Calendar or by day, and correct saved attendance from the signed-in Attendance screen. Preserve recorded subjects and units, show ineligible classes and require review of reschedules.
 
 - Confirm a semester subject from Timetable → Classes and require explicit credits for a new subject. Read attendance under the signed-in owner and save through D5.

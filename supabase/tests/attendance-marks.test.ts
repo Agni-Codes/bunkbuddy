@@ -10,6 +10,7 @@ import {
   test,
 } from "vitest";
 import { createP5Database } from "./p5-database";
+import { aggregateMarks, type UnitMark } from "../../packages/core/src/marks";
 import {
   p3Alice as alice,
   p3Bob as bob,
@@ -141,6 +142,33 @@ async function history() {
     )
   ).rows;
 }
+
+test("the dashboard counts only held units from D5, never the recurring schedule, a cancellation or a second owner's marks", async () => {
+  async function totals() {
+    const rows = await db.query<{ mark: UnitMark }>(
+      "select to_jsonb(m) mark from public.m4c_countable_attendance($1) m",
+      [semester],
+    );
+    return aggregateMarks(rows.rows.map((r) => r.mark)).overall;
+  }
+  expect(await totals()).toMatchObject({ held: 0, percentage: null });
+  await save({ p_original_date: prior, p_status: "cancelled" });
+  expect(await totals()).toMatchObject({ held: 0, percentage: null });
+  await save();
+  expect(await totals()).toMatchObject({ held: 2, attended: 2, percentage: 1 });
+  await save({
+    p_original_date: prior,
+    p_expected_revision: 1,
+    p_status: "absent",
+  });
+  expect(await totals()).toMatchObject({
+    held: 4,
+    attended: 2,
+    classesToAttend: 4,
+  });
+  await p3Login(db, bob);
+  expect(await totals()).toMatchObject({ held: 0, percentage: null });
+});
 
 test("Kolkata today, past corrections, snapshots and atomic audit, without an opening balance", async () => {
   expect(await countable()).toEqual([]);
