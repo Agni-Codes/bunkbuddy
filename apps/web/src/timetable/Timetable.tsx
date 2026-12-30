@@ -22,6 +22,7 @@ import { timetableRepository as repository, readableError } from "./repository";
 import "./timetable.css";
 import { Sources } from "./Sources";
 import { CsvImport } from "./CsvImport";
+import { SubjectLink } from "./SubjectLink";
 import { academicApi, downloadBlob } from "./academic-api";
 
 function SemesterDialog({
@@ -574,6 +575,7 @@ function Workspace({ userId }: { userId: string }) {
                         {e.room ?? "Room unknown"} · {e.attendance_units} units
                         · revision {e.revision}
                       </p>
+                      <SubjectLink entry={e} key={e.revision} />
                     </div>
                     <div className="tt-actions">
                       <button

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Confirm a semester subject from Timetable → Classes and require explicit credits for a new subject. Read attendance under the signed-in owner and save through D5.
+
 - Validate D5 attendance snapshots and calculate overall and per-code attendance from held units. Unmarked and cancelled classes leave totals unchanged.
 
 - Add D5 for manual attendance by scheduled class, including owner-only history, revision checks and automatic exclusions for reviewed closures and matching exam times. See the [M4c contract and rollback](docs/attendance-marks.md). The dashboard and marking controls are planned separately.
