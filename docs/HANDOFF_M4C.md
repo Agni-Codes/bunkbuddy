@@ -1,31 +1,42 @@
 # M4c handoff
 
-**P4 is ready for a draft PR against P3.** The first three PRs passed all four checks on the heads below. D5 remains local only. No hosted database changes, acceptance runs or merges were made for P4.
+**P5 is ready for a draft PR against P4.** PRs #34–#37 passed the four required jobs on the heads below. D5 remains local only. P5 involved no hosted database changes, acceptance runs or merges.
 
 ## Merge order and evidence
 
-| Order | Base | Branch and review                                                                                                                                      | Evidence                                                                                                                                            |
-| ----- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| P1    | main | [#34](https://github.com/Agni-Codes/bunkbuddy/pull/34) · `feat/m4c-attendance-foundation` · `b23fabb`                                                  | [CI 4/4](https://github.com/Agni-Codes/bunkbuddy/actions/runs/52585346061), 300/300 acceptance mocks, 33/33 D5 tests. Six migrations and 33 tables. |
-| P2    | P1   | [#35](https://github.com/Agni-Codes/bunkbuddy/pull/35) · `feat/m4c-weighted-marks` · `440ba6b`                                                         | [CI 4/4](https://github.com/Agni-Codes/bunkbuddy/actions/runs/52715955320), 230 local tests passed, 27 browser cases passed.                        |
-| P3    | P2   | [#36](https://github.com/Agni-Codes/bunkbuddy/pull/36) · `feat/m4c-subject-links` · `52b8281`                                                          | [CI 4/4](https://github.com/Agni-Codes/bunkbuddy/actions/runs/52716206044), 236 local tests passed, 27 browser cases passed.                        |
-| P4    | P3   | [Compare marking and history](https://github.com/Agni-Codes/bunkbuddy/compare/feat/m4c-subject-links...feat/m4c-marking?expand=1) · `feat/m4c-marking` | Local verification below. PR checks pending.                                                                                                        |
-| P5    | P4   | Overview and Attendance totals                                                                                                                         | Pending.                                                                                                                                            |
-| P6    | P5   | Remaining D5 browser scenarios and final evidence                                                                                                      | Pending.                                                                                                                                            |
+| Order | Base | Branch and review                                                                                                                                                  | Evidence                                                                                                                                            |
+| ----- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P1    | main | [#34](https://github.com/Agni-Codes/bunkbuddy/pull/34) · `feat/m4c-attendance-foundation` · `b23fabb`                                                              | [CI 4/4](https://github.com/Agni-Codes/bunkbuddy/actions/runs/52585346061), 300/300 acceptance mocks, 33/33 D5 tests. Six migrations and 33 tables. |
+| P2    | P1   | [#35](https://github.com/Agni-Codes/bunkbuddy/pull/35) · `feat/m4c-weighted-marks` · `440ba6b`                                                                     | [CI 4/4](https://github.com/Agni-Codes/bunkbuddy/actions/runs/52715955320), 230 local tests passed, 27 browser cases passed.                        |
+| P3    | P2   | [#36](https://github.com/Agni-Codes/bunkbuddy/pull/36) · `feat/m4c-subject-links` · `52b8281`                                                                      | [CI 4/4](https://github.com/Agni-Codes/bunkbuddy/actions/runs/52716206044), 236 local tests passed, 27 browser cases passed.                        |
+| P4    | P3   | [#37](https://github.com/Agni-Codes/bunkbuddy/pull/37) · `feat/m4c-marking` · `549af12`                                                                            | [CI 4/4](https://github.com/Agni-Codes/bunkbuddy/actions/runs/52734685944), Vercel Preview Comments passed, Supabase Preview skipped.               |
+| P5    | P4   | [Compare attendance totals](https://github.com/Agni-Codes/bunkbuddy/compare/feat/m4c-marking...feat/m4c-attendance-totals?expand=1) · `feat/m4c-attendance-totals` | Local verification below. PR checks pending.                                                                                                        |
+| P6    | P5   | Remaining D5 browser scenarios and final evidence                                                                                                                  | Pending.                                                                                                                                            |
 
 ## P4 review
 
-- Base the draft on `feat/m4c-subject-links` at `52b82816d5db451de008a74ada069b6fabe04742`. Use the title **M4c 4/6 · Mark scheduled classes and edit attendance history**.
+- PR #37 is based on `feat/m4c-subject-links` at `52b82816d5db451de008a74ada069b6fabe04742`.
 - Confirm a subject in **Timetable → Classes**. In **Calendar**, select the semester and section. Mark directly in **Today** or open a class in **Week** or **Month**. Open a date heading for its day actions.
 - **All Present** and **All Absent** apply to eligible classes in the selected scope. Confirm replacements of saved present or absent marks. Cancelled classes and unreconciled time changes are skipped. D5 commits each class independently. A conflict stops the batch, reports the saved count and refreshes the records. Review the remaining classes before retrying.
 - In **Attendance**, choose a semester to correct saved marks without an age limit, including retired entries. Changed reschedules need explicit review. Saving preserves the original occurrence, subject and units. The signed-out screen remains a labelled sample.
 - Local verification passed lint, typecheck, production build and the initial JavaScript budget (90,793 of 180,000 gzip bytes). Vitest passed 243 tests including 93 database tests, with 100% core line coverage. The two-session PostgreSQL test skipped because local server prerequisites were unavailable. Verify it in CI.
 - All 29 local Playwright cases passed. P4 covers Today, Week, Month, keyboard focus, mobile corrections, account isolation, a partially saved day, stale tabs, reschedule review and frozen snapshots. These cases use synthetic data and in-memory PGlite.
-- Require verify, secrets-scan, E2E and Lighthouse on the P4 PR before moving on. Roll back P4 by reverting its application commit. Leave D5, saved attendance and audit history intact.
+- Roll back P4 by reverting its application commit. Leave D5, saved attendance and audit history intact.
+
+## P5 review
+
+- Base **M4c 5/6 · Show weighted attendance on Overview and Attendance** on `feat/m4c-marking` at `549af12e5d33b248c11067b4979c266809445bad`. Keep this branch stacked on #37.
+- Overview and Attendance share a semester selection for the current session. They default to the highest semester number. The roster includes saved subjects, timetable classes and historical codes. Only the existing `m4c_countable_attendance` results enter `aggregateMarks`. The selected semester's overall target is 75%. Subject comparisons use that same planning target.
+- Safe leaves and recovery use attendance units. One two-hour lab consumes two units. An unmarked subject shows **No classes marked yet**. Saved marks excluded by cancellation, closure or pending reschedule can still appear in history. Editing an old mark refreshes the weighted totals without changing the original code or units.
+- On these two screens, signed-in users see **Sample data** only after successful owner-wide reads establish there is no remaining timetable version and no saved mark in any semester. An empty selected semester, storage error or pending request never justifies a sample fallback. The signed-out preview stays labelled. Performance and Planner remain separate previews.
+- The owner will manually enter past classes from 2026-12-07 onward. No opening balance, automatic backfill, assumed absences or hardcoded semester cutoff.
+- Local lint, typecheck and production build passed. Initial JavaScript was 91,759 of 180,000 gzip bytes. Vitest passed 248 tests including 94 database tests, with 100% core line coverage. One existing two-session PostgreSQL case skipped locally because its server prerequisites were unavailable.
+- All 32 Playwright cases passed with local synthetic data. They cover weighted totals, historical edits, unmarked and cancelled classes, retired timetable entries, account isolation, mobile layout, empty accounts and failed reads. Lighthouse passed all five runs on the signed-out production build. Each run scored 99 for performance, 100 for accessibility and 16 ms for max potential FID. Median LCP was 905 ms. CLS stayed below 0.1.
+- Revert the P5 application commit to restore the P4 screens. Keep the D5 schema, marks and history intact.
 
 ## Resume here
 
-P5 will connect live totals using D5 countable records and the P2 engine. Overview still uses sample data. Keep CSV stretch work deferred until all five follow-ups to P1 pass. Keep the owner-only sequence below separate from local testing.
+Wait for the P5 PR checks (verify, secrets-scan, E2E and Lighthouse) and owner direction before P6. Check the real PostgreSQL concurrency case in CI. Keep CSV stretch work deferred until all five follow-ups to P1 pass. Keep the owner-only sequence below separate from local testing.
 
 ### Assumptions
 

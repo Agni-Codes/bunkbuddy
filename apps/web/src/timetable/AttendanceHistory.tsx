@@ -1,21 +1,28 @@
-import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { timetableRepository } from "./repository";
 import { attendanceRepo } from "./attendance";
 import { markingRow } from "./marking";
-import { Feedback, markHelp, useMarking, MarkControls } from "./MarkControls";
+import {
+  Feedback,
+  markHelp,
+  type useMarking,
+  MarkControls,
+} from "./MarkControls";
 import "./timetable.css";
 
-export default function AttendanceHistory({ owner }: { owner: string }) {
-  const [selected, setSelected] = useState("");
-  const semesters = useQuery({
-    queryKey: ["timetable", owner, "semesters"],
-    queryFn: ({ signal }) => timetableRepository.semesters(owner, signal),
-  });
-  const semester =
-    selected || (semesters.data?.length === 1 ? semesters.data[0].id : "");
-  const editor = useMarking(owner, semester);
+export default function AttendanceHistory({
+  owner,
+  semester,
+  editor,
+  roster,
+  refreshing,
+}: {
+  owner: string;
+  semester: string;
+  editor: ReturnType<typeof useMarking>;
+  roster: Awaited<ReturnType<typeof attendanceRepo.roster>>;
+  refreshing: boolean;
+}) {
   const context = useQuery({
     queryKey: ["marks", owner, semester, "history"],
     enabled: !!semester,
@@ -25,7 +32,12 @@ export default function AttendanceHistory({ owner }: { owner: string }) {
   });
   const data =
     context.data && editor.marks && editor.subjects
-      ? { ...context.data, marks: editor.marks, subjects: editor.subjects }
+      ? {
+          ...roster,
+          ...context.data,
+          marks: editor.marks,
+          subjects: editor.subjects,
+        }
       : null;
   const now = new Date();
   const rows = data
@@ -46,101 +58,60 @@ export default function AttendanceHistory({ owner }: { owner: string }) {
               units stay on record.
             </p>
           </div>
-          <label>
-            Semester
-            <select
-              aria-label="Semester"
-              value={semester}
-              onChange={(e) => setSelected(e.target.value)}
-              disabled={editor.saving || semesters.isPending}
-            >
-              <option value="" disabled>
-                Select semester
-              </option>
-              {semesters.data?.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.label || "Semester " + s.number}
-                </option>
-              ))}
-            </select>
-          </label>
         </div>
         <p>{markHelp}</p>
-        {semesters.isPending && <p role="status">Loading semesters…</p>}
-        {semesters.error && (
+        <Feedback editor={editor} />
+        {context.error && (
           <p role="alert">
-            Semesters could not be loaded.{" "}
-            <button onClick={() => void semesters.refetch()}>Retry</button>
+            The timetable or academic calendar is unavailable.{" "}
+            <button onClick={() => void editor.refresh()}>Retry</button>
           </p>
         )}
-        {semesters.isSuccess && !semester && (
-          <p>
-            {semesters.data.length
-              ? "Choose a semester to view past classes."
-              : "Create a semester in Timetable to start marking."}
-          </p>
+        {(editor.loading || context.isFetching) && !data && (
+          <p role="status">Loading attendance history…</p>
         )}
-        {semester && (
-          <>
-            <Feedback editor={editor} />
-            {context.error && (
-              <p role="alert">
-                The timetable or academic calendar is unavailable.{" "}
-                <button onClick={() => void editor.refresh()}>Retry</button>
-              </p>
-            )}
-            {(editor.loading || context.isFetching) && !data && (
-              <p role="status">Loading attendance history…</p>
-            )}
-            {data &&
-              !editor.error &&
-              !context.error &&
-              (!rows.length ? (
-                <p className="mark-empty">
-                  No saved classes yet.{" "}
-                  <Link to="/calendar">Mark your first class in Calendar</Link>
-                </p>
-              ) : (
-                rows.map((m) => {
-                  const row = markingRow(
-                    data,
-                    m.entry_id,
-                    m.original_date,
-                    now,
-                  );
-                  return (
-                    <article className="mark-record" key={m.id}>
-                      <div>
-                        <span>
-                          {m.effective_date} · {m.starts_at.slice(0, 5)}–
-                          {m.ends_at.slice(0, 5)}
-                        </span>
-                        <h3>{m.subject_name || m.subject_code}</h3>
-                        <small>
-                          Revision {m.revision}
-                          {m.original_date !== m.effective_date
-                            ? " · Originally " + m.original_date
-                            : ""}
-                        </small>
-                      </div>
-                      {row ? (
-                        <MarkControls
-                          row={row}
-                          editor={editor}
-                          disabled={context.isFetching}
-                        />
-                      ) : (
-                        <p>
-                          {m.status} · {m.subject_code} · {m.units_snapshot}{" "}
-                          units. Schedule unavailable. Refresh before editing.
-                        </p>
-                      )}
-                    </article>
-                  );
-                })
-              ))}
-          </>
-        )}
+        {data &&
+          !editor.error &&
+          !context.error &&
+          (!rows.length ? (
+            <p className="mark-empty">
+              No saved classes yet.{" "}
+              <Link to="/calendar">Mark your first class in Calendar</Link>
+            </p>
+          ) : (
+            rows.map((m) => {
+              const row = markingRow(data, m.entry_id, m.original_date, now);
+              return (
+                <article className="mark-record" key={m.id}>
+                  <div>
+                    <span>
+                      {m.effective_date} · {m.starts_at.slice(0, 5)}–
+                      {m.ends_at.slice(0, 5)}
+                    </span>
+                    <h3>{m.subject_name || m.subject_code}</h3>
+                    <small>
+                      Revision {m.revision}
+                      {m.original_date !== m.effective_date
+                        ? " · Originally " + m.original_date
+                        : ""}
+                    </small>
+                  </div>
+                  {row ? (
+                    <MarkControls
+                      row={row}
+                      editor={editor}
+                      disabled={context.isFetching || refreshing}
+                    />
+                  ) : (
+                    <p>
+                      {m.status} · {m.subject_code} · {m.units_snapshot} units.
+                      Schedule unavailable. Refresh before editing.
+                    </p>
+                  )}
+                </article>
+              );
+            })
+          ))}
       </div>
     </section>
   );

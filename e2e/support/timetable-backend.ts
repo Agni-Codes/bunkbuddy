@@ -66,6 +66,7 @@ const columns = new Set([
   "ends_on_exclusive",
 ]);
 const rpcs = new Set([
+  "m4c_countable_attendance",
   "m4c_save_attendance",
   "m4b_save_timetable",
   "m4b_source_begin",
@@ -259,7 +260,20 @@ export async function startTimetableBackend(provider?: ExtractionProvider) {
               code: "PGRST202",
             });
           const args = await body(req);
-          result = await p3Rpc(db, name, args);
+          if (name === "m4c_countable_attendance") {
+            const after =
+              url.searchParams.get("id")?.replace(/^gt\./, "") ?? null;
+            if (
+              url.searchParams.get("order") !== "id.asc" ||
+              url.searchParams.get("limit") !== "500"
+            )
+              throw new Error("Countable records must use ordered pagination");
+            const page = await db.query<{ mark: unknown }>(
+              "select to_jsonb(m) mark from public.m4c_countable_attendance($1) m where $2::uuid is null or m.id>$2 order by m.id limit 2",
+              [args.p_semester_id, after],
+            );
+            result = page.rows.map((row) => row.mark);
+          } else result = await p3Rpc(db, name, args);
           if (
             loseFinalizeResponse &&
             name === "m4b_source_uploaded" &&

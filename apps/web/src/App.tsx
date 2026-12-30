@@ -28,7 +28,9 @@ const AttendanceScreen = lazy(() =>
     default: module.AttendanceScreen,
   })),
 );
-const AttendanceHistory = lazy(() => import("./timetable/AttendanceHistory"));
+const AttendanceWorkspace = lazy(
+  () => import("./timetable/AttendanceWorkspace"),
+);
 const Gallery = lazy(() =>
   import("./screens/AcademicScreens").then((module) => ({
     default: module.Gallery,
@@ -217,13 +219,14 @@ function CommandPalette({ open, close }: { open: boolean; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
   const navigate = useNavigate();
+  const { user, loading } = useAccount();
   const options = [
     ...navigation.map((item) => ({
       label: item.label,
       path: item.path,
       icon: item.icon,
     })),
-    ...demoSubjects.map((subject) => ({
+    ...(user || loading ? [] : demoSubjects).map((subject) => ({
       label: subject.name,
       path: "/attendance",
       icon: "attendance" as IconName,
@@ -318,6 +321,7 @@ function SharedWorkspace() {
     if (previousUserId.current === user?.id) return;
     previousUserId.current = user?.id;
     setTarget(8.5);
+    setSelection(null);
     eventId.current = 0;
     setActivity([
       { id: 0, text: "Preview workspace opened", time: "Just now" },
@@ -337,8 +341,38 @@ function SharedWorkspace() {
       item.path ===
       (location.pathname === "/index.html" ? "/" : location.pathname),
   );
+  const [selection, setSelection] = useState<{
+    owner: string;
+    semester: string;
+  } | null>(null);
   const privateAttendance =
-    location.pathname === "/attendance" && (!!user || loading);
+    ["/", "/index.html", "/attendance"].includes(location.pathname) &&
+    (!!user || loading);
+  const history = location.pathname === "/attendance";
+  const sample = history ? (
+    <AttendanceScreen />
+  ) : (
+    <Dashboard
+      target={target}
+      onEditTarget={() => navigate("/planner")}
+      activity={activity}
+    />
+  );
+  const attendancePage = loading ? (
+    <p role="status">Loading attendance…</p>
+  ) : user ? (
+    <AttendanceWorkspace
+      key={user.id}
+      owner={user.id}
+      history={history}
+      selected={selection?.owner === user.id ? selection.semester : ""}
+      onSelect={(semester) => setSelection({ owner: user.id, semester })}
+    >
+      {sample}
+    </AttendanceWorkspace>
+  ) : (
+    sample
+  );
   const preview =
     !privateAttendance &&
     [
@@ -549,11 +583,13 @@ function SharedWorkspace() {
         </nav>
         <div className="sidebar-bottom">
           <div className="preview-note sidebar-text">
-            <span className="eyebrow">PREVIEW WORKSPACE</span>
+            <span className="eyebrow">
+              {user ? "ATTENDANCE" : "PREVIEW WORKSPACE"}
+            </span>
             <p>
-              Overview, Performance and Planner use sample data. Attendance
-              history is private when signed in. Timetable, Calendar and
-              academic rules use your account.
+              {user
+                ? "Record classes in Calendar. Review attendance by semester and correct earlier marks in Attendance."
+                : "Sign in to manage your timetable, calendar and attendance."}
             </p>
             <NavLink to="/settings">Manage academic rules</NavLink>
           </div>
@@ -736,7 +772,7 @@ function SharedWorkspace() {
                   Your saved academic rules are available in Settings.
                 </NavLink>
               </p>
-              <span className="neutral-badge">Preview</span>
+              <span className="neutral-badge">Sample data</span>
             </div>
           )}
           <Suspense
@@ -750,38 +786,9 @@ function SharedWorkspace() {
             <Routes>
               <Route path="/calendar" element={<Calendar />} />
               <Route path="/timetable" element={<Timetable />} />
-              <Route
-                path="/index.html"
-                element={
-                  <Dashboard
-                    target={target}
-                    onEditTarget={() => navigate("/planner")}
-                    activity={activity}
-                  />
-                }
-              />
-              <Route
-                path="/"
-                element={
-                  <Dashboard
-                    target={target}
-                    onEditTarget={() => navigate("/planner")}
-                    activity={activity}
-                  />
-                }
-              />
-              <Route
-                path="/attendance"
-                element={
-                  loading ? (
-                    <p role="status">Loading attendance…</p>
-                  ) : user ? (
-                    <AttendanceHistory key={user.id} owner={user.id} />
-                  ) : (
-                    <AttendanceScreen />
-                  )
-                }
-              />
+              <Route path="/index.html" element={attendancePage} />
+              <Route path="/" element={attendancePage} />
+              <Route path="/attendance" element={attendancePage} />
               <Route path="/marks" element={<MarksScreen target={target} />} />
               <Route
                 path="/planner"

@@ -119,10 +119,33 @@ function list<T extends Scope>(
   });
 }
 export const attendanceRepo = {
+  // The preview decision is account-wide. Even a cancelled mark on a retired
+  // timetable must keep the account out of the sample workspace.
+  async hasRecords(owner: string, signal: AbortSignal) {
+    const present = async (
+      table: "timetable_versions" | "attendance_marks",
+    ) => {
+      let query = client()
+        .from(table)
+        .select("user_id")
+        .eq("user_id", owner)
+        .limit(1);
+      if (table === "timetable_versions") query = query.is("deleted_at", null);
+      const rows = checked(await query.abortSignal(signal));
+      return (
+        z.array(z.object({ user_id: z.literal(owner) })).parse(rows).length > 0
+      );
+    };
+    const [timetable, marks] = await Promise.all([
+      present("timetable_versions"),
+      present("attendance_marks"),
+    ]);
+    return timetable || marks;
+  },
   // Corrections outlive timetable visibility. Keep archived and retired rows
   // here, with current revisions, without widening the live calendar query.
-  async historyContext(owner: string, semester: string, signal: AbortSignal) {
-    const [versions, entries, exceptions, events] = await Promise.all([
+  async roster(owner: string, semester: string, signal: AbortSignal) {
+    const [versions, entries] = await Promise.all([
       list(
         "timetable_versions",
         timetableVersionRowSchema,
@@ -137,6 +160,11 @@ export const attendanceRepo = {
         semester,
         signal,
       ),
+    ]);
+    return { versions, entries };
+  },
+  async historyContext(owner: string, semester: string, signal: AbortSignal) {
+    const [exceptions, events] = await Promise.all([
       list(
         "timetable_exceptions",
         timetableExceptionRowSchema,
@@ -146,7 +174,7 @@ export const attendanceRepo = {
       ),
       list("academic_events", academicEventSchema, owner, semester, signal),
     ]);
-    return { versions, entries, exceptions, events };
+    return { exceptions, events };
   },
   subjects: (owner: string, semester: string, signal: AbortSignal) =>
     list("subjects", subjectSchema, owner, semester, signal),
